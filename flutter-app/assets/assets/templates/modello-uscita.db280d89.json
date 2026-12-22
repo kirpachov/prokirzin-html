@@ -1,0 +1,373 @@
+{
+  "_istruzioni": [
+    "Modello di file per «Importa da file» in Area docente > Uscite. Sostituisci i valori di esempio e importa il file: si crea una nuova uscita.",
+    "La chiave \"_istruzioni\" serve solo a te: l'app la ignora e puoi cancellarla.",
+    "\"schema\" deve restare \"prokirzin.excursion/1\", altrimenti il file viene rifiutato.",
+    "excursion: \"name\" (fino a 150 caratteri), \"starts_on\" e \"ends_on\" (date AAAA-MM-GG, la fine non prima dell'inizio) sono obbligatori. \"description\", \"presentation\" (fino a 10.000 caratteri) e \"area_name\" sono facoltativi. \"public\" è true o false. \"area\" è facoltativa (null per nessuna): latitudine e longitudine minime e massime del riquadro della mappa, con il minimo minore del massimo.",
+    "expected_species: i nomi scientifici delle specie attese. Quelle che non sono nel catalogo del server vengono tralasciate senza errore.",
+    "configurations: una scheda per disciplina (\"geology\", \"botany\", \"hydrochemistry\"), con \"revision\" 1. \"id\" è un identificativo nel formato UUID (8-4-4-4-12 cifre esadecimali), diverso per ogni scheda.",
+    "Campi di una scheda: \"key\" (minuscole, cifre e _, inizia con una lettera), \"label\" (il nome che vedono gli studenti), \"type\" (text, multiline, number, integer, choice, boolean, species_list), \"unit\" (facoltativa), \"required\" (true o false).",
+    "Intervalli, solo per i campi number e integer: \"min\" e \"max\" sono i valori ammessi (fuori da questi la rilevazione non si salva), \"warn_min\" e \"warn_max\" sono i valori abituali (fuori da questi l'app avvisa e la rilevazione resta «da verificare»). Ognuno può essere null. L'intervallo abituale deve stare dentro quello ammesso.",
+    "I campi choice hanno \"options\": da 1 a 50 coppie {\"value\", \"label\"}, con value diversi tra loro. Per gli altri tipi \"options\" è null.",
+    "groups: \"id\" (UUID, diverso per ogni gruppo) e \"name\" (fino a 100 caratteri, nomi diversi tra loro). \"member_ids\" sono gli identificativi degli studenti già registrati sul server; lascia [] e aggiungi gli studenti dall'app.",
+    "sampling_points e readings restano []: le rilevazioni arrivano solo dai file esportati da un'uscita."
+  ],
+  "schema": "prokirzin.excursion/1",
+  "excursion": {
+    "name": "Uscita di esempio al torrente",
+    "description": "Descrizione dell'uscita per gli studenti.",
+    "starts_on": "2027-05-10",
+    "ends_on": "2027-05-12",
+    "area_name": "Valle di esempio",
+    "public": false,
+    "presentation": null,
+    "area": {
+      "min_lat": 46.2,
+      "min_lng": 11.4,
+      "max_lat": 46.35,
+      "max_lng": 11.65
+    }
+  },
+  "expected_species": [
+    "Picea abies",
+    "Larix decidua"
+  ],
+  "configurations": [
+    {
+      "id": "0c1f3a52-6b1e-4d7a-9a51-3e2f8b7c1a03",
+      "discipline": "hydrochemistry",
+      "revision": 1,
+      "fields": [
+        {
+          "key": "water_course",
+          "label": "Corso d'acqua",
+          "type": "text",
+          "unit": null,
+          "required": true,
+          "min": null,
+          "max": null,
+          "warn_min": null,
+          "warn_max": null,
+          "options": null
+        },
+        {
+          "key": "ph",
+          "label": "pH",
+          "type": "number",
+          "unit": null,
+          "required": true,
+          "min": 0,
+          "max": 14,
+          "warn_min": 5,
+          "warn_max": 9,
+          "options": null
+        },
+        {
+          "key": "temperature",
+          "label": "Temperatura",
+          "type": "number",
+          "unit": "°C",
+          "required": true,
+          "min": 0,
+          "max": 40,
+          "warn_min": null,
+          "warn_max": 20,
+          "options": null
+        },
+        {
+          "key": "dissolved_oxygen",
+          "label": "Ossigeno disciolto",
+          "type": "number",
+          "unit": "mg/L",
+          "required": false,
+          "min": 0,
+          "max": 20,
+          "warn_min": 6,
+          "warn_max": 14,
+          "options": null
+        },
+        {
+          "key": "dissolved_oxygen_saturation",
+          "label": "Ossigeno disciolto (saturazione)",
+          "type": "number",
+          "unit": "%",
+          "required": false,
+          "min": 0,
+          "max": 200,
+          "warn_min": 70,
+          "warn_max": 130,
+          "options": null
+        },
+        {
+          "key": "conductivity",
+          "label": "Conducibilità",
+          "type": "number",
+          "unit": "µS/cm",
+          "required": false,
+          "min": 0,
+          "max": 2000,
+          "warn_min": null,
+          "warn_max": 1000,
+          "options": null
+        },
+        {
+          "key": "nitrates",
+          "label": "Nitrati",
+          "type": "number",
+          "unit": "mg/L",
+          "required": false,
+          "min": 0,
+          "max": 100,
+          "warn_min": null,
+          "warn_max": 10,
+          "options": null
+        },
+        {
+          "key": "nitrites",
+          "label": "Nitriti",
+          "type": "number",
+          "unit": "mg/L",
+          "required": false,
+          "min": 0,
+          "max": 10,
+          "warn_min": null,
+          "warn_max": 0.5,
+          "options": null
+        },
+        {
+          "key": "phosphates",
+          "label": "Fosfati",
+          "type": "number",
+          "unit": "mg/L",
+          "required": false,
+          "min": 0,
+          "max": 50,
+          "warn_min": null,
+          "warn_max": 1,
+          "options": null
+        },
+        {
+          "key": "sulphates",
+          "label": "Solfati",
+          "type": "number",
+          "unit": "mg/L",
+          "required": false,
+          "min": 0,
+          "max": 1000,
+          "warn_min": null,
+          "warn_max": 250,
+          "options": null
+        },
+        {
+          "key": "total_hardness",
+          "label": "Durezza totale (CaCO₃)",
+          "type": "number",
+          "unit": "mg/L",
+          "required": false,
+          "min": 0,
+          "max": 1000,
+          "warn_min": null,
+          "warn_max": 500,
+          "options": null
+        },
+        {
+          "key": "calcium",
+          "label": "Calcio",
+          "type": "number",
+          "unit": "mg/L",
+          "required": false,
+          "min": 0,
+          "max": 500,
+          "warn_min": null,
+          "warn_max": null,
+          "options": null
+        },
+        {
+          "key": "magnesium",
+          "label": "Magnesio",
+          "type": "number",
+          "unit": "mg/L",
+          "required": false,
+          "min": 0,
+          "max": 200,
+          "warn_min": null,
+          "warn_max": null,
+          "options": null
+        }
+      ]
+    },
+    {
+      "id": "0c1f3a52-6b1e-4d7a-9a51-3e2f8b7c1a02",
+      "discipline": "botany",
+      "revision": 1,
+      "fields": [
+        {
+          "key": "plot_size",
+          "label": "Dimensione dell'area di campionamento",
+          "type": "number",
+          "unit": "m²",
+          "required": true,
+          "min": 0,
+          "max": 10000,
+          "warn_min": null,
+          "warn_max": 400,
+          "options": null
+        },
+        {
+          "key": "species",
+          "label": "Specie rilevate",
+          "type": "species_list",
+          "unit": null,
+          "required": true,
+          "min": null,
+          "max": null,
+          "warn_min": null,
+          "warn_max": null,
+          "options": null
+        },
+        {
+          "key": "habitat_notes",
+          "label": "Note sull'habitat",
+          "type": "multiline",
+          "unit": null,
+          "required": false,
+          "min": null,
+          "max": null,
+          "warn_min": null,
+          "warn_max": null,
+          "options": null
+        }
+      ]
+    },
+    {
+      "id": "0c1f3a52-6b1e-4d7a-9a51-3e2f8b7c1a01",
+      "discipline": "geology",
+      "revision": 1,
+      "fields": [
+        {
+          "key": "survey_kind",
+          "label": "Tipo di rilievo",
+          "type": "choice",
+          "unit": null,
+          "required": true,
+          "min": null,
+          "max": null,
+          "warn_min": null,
+          "warn_max": null,
+          "options": [
+            {
+              "value": "outcrop",
+              "label": "Affioramento"
+            },
+            {
+              "value": "core",
+              "label": "Carotaggio"
+            },
+            {
+              "value": "landscape",
+              "label": "Forma del paesaggio"
+            }
+          ]
+        },
+        {
+          "key": "outcrop_type",
+          "label": "Tipo di affioramento",
+          "type": "text",
+          "unit": null,
+          "required": false,
+          "min": null,
+          "max": null,
+          "warn_min": null,
+          "warn_max": null,
+          "options": null
+        },
+        {
+          "key": "lithology",
+          "label": "Descrizione litologica",
+          "type": "multiline",
+          "unit": null,
+          "required": false,
+          "min": null,
+          "max": null,
+          "warn_min": null,
+          "warn_max": null,
+          "options": null
+        },
+        {
+          "key": "dip_direction",
+          "label": "Immersione degli strati",
+          "type": "number",
+          "unit": "°",
+          "required": false,
+          "min": 0,
+          "max": 360,
+          "warn_min": null,
+          "warn_max": null,
+          "options": null
+        },
+        {
+          "key": "dip",
+          "label": "Inclinazione degli strati",
+          "type": "number",
+          "unit": "°",
+          "required": false,
+          "min": 0,
+          "max": 90,
+          "warn_min": null,
+          "warn_max": null,
+          "options": null
+        },
+        {
+          "key": "core_depth",
+          "label": "Profondità del carotaggio",
+          "type": "number",
+          "unit": "cm",
+          "required": false,
+          "min": 0,
+          "max": 1000,
+          "warn_min": null,
+          "warn_max": 200,
+          "options": null
+        },
+        {
+          "key": "soil_ph",
+          "label": "pH del suolo",
+          "type": "number",
+          "unit": null,
+          "required": false,
+          "min": 0,
+          "max": 14,
+          "warn_min": 3.5,
+          "warn_max": 9,
+          "options": null
+        },
+        {
+          "key": "landscape",
+          "label": "Descrizione del paesaggio",
+          "type": "multiline",
+          "unit": null,
+          "required": false,
+          "min": null,
+          "max": null,
+          "warn_min": null,
+          "warn_max": null,
+          "options": null
+        }
+      ]
+    }
+  ],
+  "groups": [
+    {
+      "id": "5a0e7d2c-3f41-4b8e-8c6d-2b9a4f1e7d01",
+      "name": "Gruppo 1",
+      "member_ids": []
+    },
+    {
+      "id": "5a0e7d2c-3f41-4b8e-8c6d-2b9a4f1e7d02",
+      "name": "Gruppo 2",
+      "member_ids": []
+    }
+  ],
+  "sampling_points": [],
+  "readings": []
+}
