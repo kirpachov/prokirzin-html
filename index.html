@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ProKirZin</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+
+<h1>ProKirZin</h1>
+<p>App per la raccolta dei dati durante le uscite sul campo del corso di laurea in Scienze
+Ambientali dell'Università Ca' Foscari Venezia. Progetto del gruppo ProKirZin (Kirpachov,
+Prosdocimi, Zingarlini) per il corso di Ingegneria del Software, a.a. 2026/27.</p>
+
+<nav>
+  <a href="#progetto">Il progetto</a> ·
+  <a href="#installazione">Installazione</a> ·
+  <a href="#api">API</a> ·
+  <a href="#codice">Codice sorgente</a>
+</nav>
+
+<h2 id="progetto">Il progetto</h2>
+<p>Durante un'uscita gli studenti lavorano in gruppo e registrano sul telefono le rilevazioni
+di geologia, botanica e idrochimica, spesso dove non c'è rete. I docenti preparano le uscite,
+seguono i dati e li confrontano con quelli degli anni precedenti.</p>
+
+<p>Cosa è stato realizzato:</p>
+<ul>
+  <li><strong>App mobile</strong> (Flutter, Android 10+ e iOS): moduli per le tre discipline,
+    posizione GPS e mappe, foto, note vocali e video, bussola e clinometro, catalogo botanico
+    offline, esportazione in Excel e PDF, area docenti.</li>
+  <li><strong>Funzionamento offline</strong>: ogni rilevazione è salvata subito sul telefono.
+    Ogni modifica crea una nuova versione con un vector clock, quindi nulla viene sovrascritto.</li>
+  <li><strong>Scambio via Bluetooth</strong>: i telefoni dello stesso gruppo si scambiano le
+    rilevazioni cifrate; quello che ha rete le invia al server anche per gli altri.</li>
+  <li><strong>Backend</strong> (Ruby on Rails 8.1, PostgreSQL): API REST per account,
+    uscite, gruppi, rilevazioni e allegati. Il server conserva tutte le versioni e segnala i
+    conflitti, che l'app risolve campo per campo chiedendo all'utente solo quando serve.</li>
+  <li><strong>Verifiche</strong>: oltre 600 test automatici sull'app (copertura del 91%) e
+    test RSpec sul backend, da cui è generata la specifica OpenAPI.</li>
+</ul>
+<p>Non sono ancora state fatte le prove su telefoni reali: installazione dell'APK, scambio
+Bluetooth tra due dispositivi, precisione del GPS, bussola e clinometro, consumo di batteria.</p>
+
+<h2 id="installazione">Installazione</h2>
+
+<h3>Android</h3>
+<p>Gli APK sono pubblicati nella pagina
+<a href="https://github.com/kirpachov/is-flutter/releases">Releases</a> del repository
+dell'app. Per installarlo: scaricare il file <code>.apk</code> sul telefono, aprirlo e
+consentire l'installazione da fonti sconosciute quando viene chiesto.</p>
+<p class="nota">Al momento è disponibile solo la versione di prova <code>v1.0.0-ci.1</code>,
+compilata senza l'indirizzo del server: serve a verificare l'installazione, ma non può
+collegarsi alle API. Una versione utilizzabile comparirà nella stessa pagina.</p>
+
+<h3>iPhone</h3>
+<p>L'app per iOS viene compilata sui Mac di GitHub e produce un file IPA non firmato, da
+firmare e installare con un Apple ID gratuito. La procedura, eseguibile anche da Linux, è in
+<a href="https://github.com/kirpachov/is-flutter/blob/main/docs/ios-install.md">docs/ios-install.md</a>.</p>
+
+<h3>Sviluppo</h3>
+<p>App, guide per Linux, Windows o Docker:
+<a href="https://github.com/kirpachov/is-flutter#getting-started">is-flutter, Getting started</a>.</p>
+<pre>flutter pub get
+flutter run --dart-define=API_BASE_URL=https://api.prokirzin.online/api/v1</pre>
+
+<p>Backend, con Docker:
+<a href="https://github.com/kirpachov/is-rails-be#quick-start">is-rails-be, Quick start</a>.</p>
+<pre>docker compose up --build
+curl http://localhost:3000/health</pre>
+<p>La messa in produzione sul server è descritta in
+<a href="https://github.com/kirpachov/is-rails-be/blob/main/doc/deployment.md">doc/deployment.md</a>.</p>
+
+<h2 id="api">API</h2>
+<p>Indirizzo base: <code>https://api.prokirzin.online/api/v1</code></p>
+<ul>
+  <li><a href="https://api.prokirzin.online/">api.prokirzin.online</a>: risposta di benvenuto con i link principali</li>
+  <li><a href="https://api.prokirzin.online/health">/health</a>: stato del server</li>
+  <li><a href="https://api.prokirzin.online/api/v1/public/info">/api/v1/public/info</a>: informazioni pubbliche sull'app</li>
+</ul>
+<p>Documentazione:</p>
+<ul>
+  <li><a href="https://github.com/kirpachov/is-rails-be/blob/main/doc/openapi.yaml">openapi.yaml</a>: specifica OpenAPI 3, generata dai test</li>
+  <li><a href="https://github.com/kirpachov/is-rails-be/blob/main/doc/api.md">api.md</a>: guida a tutti gli endpoint, sessioni, errori e limiti</li>
+  <li><a href="https://github.com/kirpachov/is-rails-be/blob/main/doc/sync.md">sync.md</a>: sincronizzazione, versioni, vector clock e conflitti</li>
+  <li><a href="https://github.com/kirpachov/is-rails-be/tree/main/doc/bruno">Collezione Bruno</a> per provare ogni endpoint</li>
+</ul>
+
+<h2 id="codice">Codice sorgente</h2>
+<ul>
+  <li><a href="https://github.com/kirpachov/is-flutter">github.com/kirpachov/is-flutter</a>: app mobile (Flutter)</li>
+  <li><a href="https://github.com/kirpachov/is-rails-be">github.com/kirpachov/is-rails-be</a>: backend (Ruby on Rails)</li>
+</ul>
+
+</main>
+</body>
+</html>
