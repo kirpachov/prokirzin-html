@@ -1,0 +1,877 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Guide to the API - ProKirZin</title>
+  <link rel="icon" type="image/png" href="../logo.png">
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body>
+<main>
+<p><a href="../index.html#documentazione-api">← ProKirZin</a></p>
+<h1>Guide to the API</h1>
+<p>The complete reference is <a href="openapi.yaml" target="_blank" rel="noopener">openapi.yaml</a>: every endpoint with its parameters,
+bodies, answers and examples, generated from the tests. This guide explains how the pieces
+fit together. Synchronisation has a page of its own: <a href="sync.html" target="_blank" rel="noopener">sync.md</a>. To try the
+endpoints, open the <a href="prokirzin-bruno.zip" target="_blank" rel="noopener">Bruno collection</a> (see the end of this page).</p>
+<h2>Basics</h2>
+<ul>
+<li>Base URL in development: <code>http://localhost:3000</code> (from the Android emulator:
+<code>http://10.0.2.2:3000</code>). Every endpoint is under <code>/api/v1</code>, except the two probes.</li>
+<li>Requests and answers are JSON. Bodies are flat objects, without a root key:
+<code>{&quot;email&quot;: &quot;...&quot;, &quot;password&quot;: &quot;...&quot;}</code>. The only exceptions are the uploads of files,
+which are <code>multipart/form-data</code>, and the downloads of files.</li>
+<li>Identifiers are UUID strings. The phone creates the identifiers of readings, versions,
+attachments and sampling points (UUIDv7); the server creates the others.</li>
+<li>Dates are <code>YYYY-MM-DD</code>; times are ISO 8601 with the time zone, in UTC in the answers.</li>
+<li>Unknown fields are ignored.</li>
+<li>Protected endpoints need the header <code>Authorization: Bearer &lt;access_token&gt;</code>.</li>
+<li>Messages are in Italian; send <code>Accept-Language: en</code> to get them in English.</li>
+</ul>
+<h2>Who can do what</h2>
+<p>There are three roles: <code>student</code>, <code>teacher</code> and <code>admin</code>. The answer of a sign-in and
+<code>GET /me</code> carry a <code>permissions</code> object that says what the person may do, so that the app
+can show or hide its sections also offline. The server checks every request again.</p>
+<table>
+<thead>
+<tr>
+<th></th>
+<th>Student</th>
+<th>Teacher</th>
+<th>Administrator</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Read the excursions they take part in, send and download the readings of their group</td>
+<td>yes</td>
+<td>all excursions and groups</td>
+<td>all</td>
+</tr>
+<tr>
+<td>Read more excursions or single readings, compare the years</td>
+<td>when a teacher allowed it</td>
+<td>yes</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>Create and change excursions, groups, forms, species, sampling points</td>
+<td>no</td>
+<td>yes</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>List the accounts, create and deactivate students, give permissions</td>
+<td>no</td>
+<td>yes</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>Give the teacher role</td>
+<td>no</td>
+<td>when an administrator allowed it</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>Change any role, deactivate teachers and administrators</td>
+<td>no</td>
+<td>no</td>
+<td>yes</td>
+</tr>
+</tbody>
+</table>
+<p>A permission given to a student lets them read, never write.</p>
+<h2>Endpoints</h2>
+<p>&quot;Staff&quot; means teachers and administrators.</p>
+<h3>Access and account</h3>
+<table>
+<thead>
+<tr>
+<th>Method and path</th>
+<th>Who</th>
+<th>Purpose</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>POST /api/v1/auth/register</code></td>
+<td>anyone</td>
+<td>Create a student account and sign in</td>
+</tr>
+<tr>
+<td><code>POST /api/v1/auth/login</code></td>
+<td>anyone</td>
+<td>Sign in</td>
+</tr>
+<tr>
+<td><code>POST /api/v1/auth/refresh</code></td>
+<td>anyone</td>
+<td>Get new tokens with the refresh token</td>
+</tr>
+<tr>
+<td><code>DELETE /api/v1/auth/logout</code></td>
+<td>signed in</td>
+<td>Sign out of this device</td>
+</tr>
+<tr>
+<td><code>POST /api/v1/auth/password/forgot</code></td>
+<td>anyone</td>
+<td>Ask for a reset code by email</td>
+</tr>
+<tr>
+<td><code>POST /api/v1/auth/password/reset</code></td>
+<td>anyone</td>
+<td>Set a new password with the code</td>
+</tr>
+<tr>
+<td><code>GET /api/v1/me</code></td>
+<td>signed in</td>
+<td>The signed-in person and what they may do</td>
+</tr>
+<tr>
+<td><code>PATCH /api/v1/me</code></td>
+<td>signed in</td>
+<td>Change first name, last name, phone</td>
+</tr>
+<tr>
+<td><code>PATCH /api/v1/me/password</code></td>
+<td>signed in</td>
+<td>Change the password</td>
+</tr>
+<tr>
+<td><code>DELETE /api/v1/me</code></td>
+<td>signed in</td>
+<td>Delete the account</td>
+</tr>
+<tr>
+<td><code>GET /api/v1/public/info</code></td>
+<td>anyone</td>
+<td>What a visitor can read</td>
+</tr>
+</tbody>
+</table>
+<h3>Excursions</h3>
+<table>
+<thead>
+<tr>
+<th>Method and path</th>
+<th>Who</th>
+<th>Purpose</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>GET /api/v1/excursions</code></td>
+<td>signed in</td>
+<td>The excursions the person can open, with groups, every revision of the forms and expected species</td>
+</tr>
+<tr>
+<td><code>GET /api/v1/excursions/{id}</code></td>
+<td>signed in</td>
+<td>One excursion</td>
+</tr>
+<tr>
+<td><code>POST /api/v1/excursions</code></td>
+<td>staff</td>
+<td>Create (the default form of each discipline is added)</td>
+</tr>
+<tr>
+<td><code>PATCH /api/v1/excursions/{id}</code></td>
+<td>staff</td>
+<td>Change</td>
+</tr>
+<tr>
+<td><code>DELETE /api/v1/excursions/{id}</code></td>
+<td>staff</td>
+<td>Delete; 409 <code>has_readings</code> when it has readings</td>
+</tr>
+<tr>
+<td><code>POST /api/v1/excursions/{id}/duplicate</code></td>
+<td>staff</td>
+<td>A new excursion with the same groups and forms</td>
+</tr>
+<tr>
+<td><code>GET /api/v1/excursions/{id}/export</code></td>
+<td>staff</td>
+<td>The excursion and all its data as one JSON file</td>
+</tr>
+<tr>
+<td><code>POST /api/v1/excursions/import</code></td>
+<td>staff</td>
+<td>Create an excursion from such a file</td>
+</tr>
+<tr>
+<td><code>POST /api/v1/excursions/{id}/groups</code></td>
+<td>staff</td>
+<td>Add a group</td>
+</tr>
+<tr>
+<td><code>PATCH /api/v1/groups/{id}</code></td>
+<td>staff</td>
+<td>Rename a group, replace its members</td>
+</tr>
+<tr>
+<td><code>DELETE /api/v1/groups/{id}</code></td>
+<td>staff</td>
+<td>Delete; 409 <code>has_readings</code> when it has readings</td>
+</tr>
+<tr>
+<td><code>PUT /api/v1/excursions/{id}/configurations/{discipline}</code></td>
+<td>staff</td>
+<td>Publish a new revision of a form</td>
+</tr>
+<tr>
+<td><code>GET /api/v1/configuration_templates</code></td>
+<td>staff</td>
+<td>The default forms</td>
+</tr>
+<tr>
+<td><code>PUT /api/v1/excursions/{id}/expected_species</code></td>
+<td>staff</td>
+<td>Replace the list of expected species</td>
+</tr>
+</tbody>
+</table>
+<h3>Readings</h3>
+<table>
+<thead>
+<tr>
+<th>Method and path</th>
+<th>Who</th>
+<th>Purpose</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>POST /api/v1/sync/push</code></td>
+<td>signed in</td>
+<td>Send versions of readings</td>
+</tr>
+<tr>
+<td><code>GET /api/v1/sync/pull</code></td>
+<td>signed in</td>
+<td>Download the versions stored since the last time</td>
+</tr>
+<tr>
+<td><code>GET /api/v1/readings/{id}</code></td>
+<td>who can read it</td>
+<td>One reading with all its versions</td>
+</tr>
+<tr>
+<td><code>GET /api/v1/sampling_points</code></td>
+<td>signed in</td>
+<td>All the sampling points, to propose the ones nearby</td>
+</tr>
+<tr>
+<td><code>PATCH /api/v1/sampling_points/{id}</code></td>
+<td>staff</td>
+<td>Correct name, water course, position</td>
+</tr>
+<tr>
+<td><code>POST /api/v1/attachments</code></td>
+<td>who can write in the group</td>
+<td>Upload a photo, a voice note or a video</td>
+</tr>
+<tr>
+<td><code>GET /api/v1/attachments/{id}</code></td>
+<td>who can read the reading</td>
+<td>Describe an attachment</td>
+</tr>
+<tr>
+<td><code>GET /api/v1/attachments/{id}/file</code></td>
+<td>who can read the reading</td>
+<td>Download the file</td>
+</tr>
+</tbody>
+</table>
+<h3>Botanical catalogue</h3>
+<table>
+<thead>
+<tr>
+<th>Method and path</th>
+<th>Who</th>
+<th>Purpose</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>GET /api/v1/species</code></td>
+<td>signed in</td>
+<td>The whole catalogue, or the species whose name contains <code>query</code></td>
+</tr>
+<tr>
+<td><code>GET /api/v1/species/{id}</code></td>
+<td>signed in</td>
+<td>One species</td>
+</tr>
+<tr>
+<td><code>POST /api/v1/species</code>, <code>PATCH</code>, <code>DELETE /api/v1/species/{id}</code></td>
+<td>staff</td>
+<td>Add, change, remove</td>
+</tr>
+<tr>
+<td><code>POST /api/v1/species/import</code></td>
+<td>staff</td>
+<td>Add or update many species at once</td>
+</tr>
+<tr>
+<td><code>POST /api/v1/species/{id}/images</code></td>
+<td>staff</td>
+<td>Add a picture</td>
+</tr>
+<tr>
+<td><code>GET /api/v1/species/{species_id}/images/{id}</code></td>
+<td>signed in</td>
+<td>Download a picture</td>
+</tr>
+<tr>
+<td><code>DELETE /api/v1/species/{species_id}/images/{id}</code></td>
+<td>staff</td>
+<td>Remove a picture</td>
+</tr>
+</tbody>
+</table>
+<h3>Teacher area</h3>
+<table>
+<thead>
+<tr>
+<th>Method and path</th>
+<th>Who</th>
+<th>Purpose</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>GET /api/v1/users</code></td>
+<td>staff</td>
+<td>The accounts, a page at a time, filtered with <code>query</code>, <code>role</code> and <code>active</code></td>
+</tr>
+<tr>
+<td><code>POST /api/v1/users</code></td>
+<td>staff</td>
+<td>Create an account; the person receives an email</td>
+</tr>
+<tr>
+<td><code>GET /api/v1/users/{id}</code></td>
+<td>staff</td>
+<td>One account</td>
+</tr>
+<tr>
+<td><code>PATCH /api/v1/users/{id}</code></td>
+<td>staff</td>
+<td>Change names, email, role; deactivate and reactivate</td>
+</tr>
+<tr>
+<td><code>GET /api/v1/users/{id}/permissions</code></td>
+<td>staff</td>
+<td>What the person may consult beyond their group</td>
+</tr>
+<tr>
+<td><code>PUT /api/v1/users/{id}/permissions</code></td>
+<td>staff</td>
+<td>Replace it</td>
+</tr>
+<tr>
+<td><code>POST /api/v1/groups/{id}/permissions</code></td>
+<td>staff</td>
+<td>Add the same permissions to every member of a group</td>
+</tr>
+<tr>
+<td><code>GET /api/v1/history/options</code></td>
+<td>staff or allowed</td>
+<td>What can be compared over the years</td>
+</tr>
+<tr>
+<td><code>GET /api/v1/history/series</code></td>
+<td>staff or allowed</td>
+<td>The values of one parameter, year by year</td>
+</tr>
+</tbody>
+</table>
+<h3>Probes</h3>
+<table>
+<thead>
+<tr>
+<th>Method and path</th>
+<th>Purpose</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>GET /</code></td>
+<td>Welcome: the name of the service and links to the API, the public information, <code>/health</code> and the documentation</td>
+</tr>
+<tr>
+<td><code>GET /up</code></td>
+<td>Liveness: the process answers</td>
+</tr>
+<tr>
+<td><code>GET /health</code></td>
+<td>Readiness: database, migrations, job worker and storage; 200 or 503</td>
+</tr>
+</tbody>
+</table>
+<h2>The session answer</h2>
+<p>Register, login and refresh answer with a session:</p>
+<pre><code class="language-json">{
+  &quot;access_token&quot;: &quot;eyJhbGciOiJIUzI1NiJ9...&quot;,
+  &quot;token_type&quot;: &quot;Bearer&quot;,
+  &quot;expires_in&quot;: 3600,
+  &quot;refresh_token&quot;: &quot;b0d4Zk1uX2V4YW1wbGU...&quot;,
+  &quot;user&quot;: {
+    &quot;id&quot;: &quot;01942f6e-7b1c-7d4e-9a3b-5c2d8e1f0a67&quot;,
+    &quot;first_name&quot;: &quot;Giulia&quot;,
+    &quot;last_name&quot;: &quot;Bianchi&quot;,
+    &quot;email&quot;: &quot;giulia.bianchi@example.com&quot;,
+    &quot;role&quot;: &quot;student&quot;,
+    &quot;phone&quot;: null,
+    &quot;permissions&quot;: {
+      &quot;history_access&quot;: false,
+      &quot;manage_excursions&quot;: false,
+      &quot;manage_users&quot;: false,
+      &quot;assign_teacher_role&quot;: false,
+      &quot;assign_any_role&quot;: false
+    }
+  }
+}
+</code></pre>
+<p><code>GET /me</code> and <code>PATCH /me</code> answer <code>{&quot;user&quot;: { ... }}</code> with the same fields.</p>
+<h2>Sessions and tokens</h2>
+<ol>
+<li><strong>Sign in</strong> (or register). Keep the <code>access_token</code> in memory and the <code>refresh_token</code>
+in the secure storage of the device. Send a stable <code>device_id</code> (an identifier of the
+app installation) and a <code>device_name</code>: the server keeps one session per device, and a
+new sign-in from the same device replaces the old session.</li>
+<li><strong>Call the API</strong> with <code>Authorization: Bearer &lt;access_token&gt;</code>. The access token is a
+JWT valid for one hour (<code>expires_in</code> seconds).</li>
+<li><strong>When a call answers <code>401</code> with code <code>token_expired</code></strong>, call
+<code>POST /api/v1/auth/refresh</code> with the refresh token, store <strong>both</strong> new tokens and
+repeat the call.</li>
+<li><strong>When a call answers <code>401</code> with code <code>token_invalid</code></strong>, the session no longer exists
+(sign out, password reset, account deactivated or deleted, or thirty days without a
+refresh): send the person to the sign-in screen. What the phone has not sent yet stays
+in its queue and goes out after the next sign-in.</li>
+</ol>
+<p>The refresh token is valid for thirty days and every refresh starts the thirty days
+again, so an app that is opened online at least once a month never asks for the password.
+An offline period of several days is not a problem: refresh when the network is back.</p>
+<p><strong>If the answer of a refresh is lost</strong> (the phone lost the network after sending the
+request), repeat the refresh with the same refresh token, as many times as needed: the
+token you sent keeps working until the new one is used. From the first use of the new
+token, the old one is refused. Every repeat issues a new pair of tokens and cancels the
+pair of the earlier answer, so always keep the tokens of the latest answer you received.</p>
+<p><strong>Names</strong> contain letters, spaces, apostrophes and hyphens, up to 100 characters.
+<strong>Passwords</strong> have at least 8 characters (at most 72).</p>
+<ul>
+<li>Changing the password (<code>PATCH /api/v1/me/password</code>) keeps this device signed in and
+signs the other devices out.</li>
+<li>Resetting it with a code signs every device out.</li>
+</ul>
+<p><strong>Forgotten password</strong>: <code>POST /api/v1/auth/password/forgot</code> always answers 202, whether
+the address has an account or not. The email contains a six-digit code valid 15 minutes.
+<code>POST /api/v1/auth/password/reset</code> with <code>email</code>, <code>code</code> and the new <code>password</code> answers
+204, or 422 with code <code>reset_code_invalid</code>. After five wrong codes the code is discarded.</p>
+<p><strong>An account created by a teacher</strong> has no password yet. The person receives an email
+that tells them to open the app and choose &quot;forgot password&quot;: the reset code is how they
+set their first password.</p>
+<h2>Excursions, groups and forms</h2>
+<p><code>GET /excursions</code> returns everything the app needs to work offline on an excursion:</p>
+<ul>
+<li>the excursion itself (name, dates, area as a box of coordinates, presentation);</li>
+<li><code>my_group_id</code>, the group of the signed-in person in it (<code>null</code> for staff);</li>
+<li><code>groups</code>, with their members and Bluetooth key. A student sees the members and the key
+of their own group only; the other groups appear with a name and nothing else;</li>
+<li><code>configurations</code>, every revision of the form of each discipline (<code>geology</code>, <code>botany</code>,
+<code>hydrochemistry</code>). A new reading uses the highest revision of its discipline; the older
+ones are there to show readings written with them. A form is an ordered list of fields
+with key, label, type, unit, whether it is required, the limits that refuse a value
+(<code>min</code>, <code>max</code>) and the limits that only flag it as unusual (<code>warn_min</code>, <code>warn_max</code>);</li>
+<li><code>expected_species_ids</code>, the species of the catalogue expected in the area.</li>
+</ul>
+<p>This list is not divided in pages: the app downloads it whole to keep it offline, and a
+person takes part in a handful of excursions.</p>
+<p><strong>Changing a form</strong> (<code>PUT .../configurations/{discipline}</code>) never edits the existing one:
+it publishes a new revision, with a new <code>id</code> and the next <code>revision</code> number. Readings
+already written stay tied to the revision they were written with. A field has a <code>key</code>
+(lowercase letters, digits and underscores) that names its value inside a reading; the
+<code>type</code> is one of <code>text</code>, <code>multiline</code>, <code>number</code>, <code>integer</code>, <code>choice</code>, <code>boolean</code>,
+<code>species_list</code>.</p>
+<p><strong>Export and import.</strong> The exported file holds the excursion, the groups, every revision
+of the forms, the names of the expected species, the sampling points and every version of
+every reading. People appear by identifier only: the file contains no name and no email,
+and not the files of the attachments. Importing it creates a new excursion. Members and
+authors whose account exists on this server are linked again; the others are left out,
+and their readings are shown as written by &quot;Utente eliminato&quot;. Readings that already
+exist on the server (the same file imported twice) are skipped and counted in
+<code>imported.skipped_readings</code>. Nothing is written when any part of the file is invalid.</p>
+<h2>Attachments</h2>
+<p>A photo, a voice note or a video belongs to a version of a reading. The phone:</p>
+<ol>
+<li>lists the file in the <code>content.attachments</code> of the version, with the identifier it
+chose, the kind and, for a photo, what was drawn over it (<code>annotation</code>, any JSON the
+app likes: the server stores it and gives it back unchanged);</li>
+<li>sends the version with the synchronisation;</li>
+<li>uploads the file with <code>POST /attachments</code> as <code>multipart/form-data</code>, with the fields
+<code>id</code>, <code>version_id</code>, <code>kind</code> (<code>photo</code>, <code>audio</code>, <code>video</code>) and <code>file</code>.</li>
+</ol>
+<p>The answer is 201 the first time and 200 when the same identifier is sent again, so an
+upload whose answer was lost can simply be repeated. Remove the file from the upload queue
+only after one of the two.</p>
+<table>
+<thead>
+<tr>
+<th>Kind</th>
+<th>Largest file</th>
+<th>Accepted formats</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>photo</code></td>
+<td>15 MB</td>
+<td>JPEG, PNG, WebP, HEIC/HEIF</td>
+</tr>
+<tr>
+<td><code>audio</code></td>
+<td>25 MB</td>
+<td>M4A/AAC, MP3, WAV, OGG, WebM, AMR, 3GP, and audio inside MP4 or MKV</td>
+</tr>
+<tr>
+<td><code>video</code></td>
+<td>200 MB</td>
+<td>MP4, MOV, WebM, 3GP, MKV</td>
+</tr>
+</tbody>
+</table>
+<p>The server looks at the first bytes of the file, not at its name: a file of another kind
+is refused with 422. A file over the limit gets 413 <code>payload_too_large</code>.</p>
+<p><code>GET /attachments/{id}/file</code> sends the file. With a <code>Range</code> header it sends only the bytes
+asked for (206), so a download that stopped can continue.</p>
+<p>Drawing over a photo never changes the picture: the annotation is part of the version, so
+a new drawing is a new version and the old one stays in the history.</p>
+<h2>Catalogue, users and history</h2>
+<p><strong>Species.</strong> <code>GET /species</code> returns the whole catalogue in one answer, because the app
+keeps a copy to consult offline; <code>query</code> narrows it to the species whose scientific or
+common name contains a text. Each species lists its pictures with the address to download
+them. Pictures are JPEG, PNG or WebP up to 5 MB. A picture taken from a free collection
+carries an <code>attribution</code> (author, licence, licence address, source page) that the app must
+show with it; the photos of the starter catalogue (<code>db/seeds</code>) are of this kind. It is
+null for the pictures that teachers upload.</p>
+<p><strong>Users.</strong> <code>GET /users</code> is paginated (<code>page</code>, <code>per_page</code> up to 200, answered with a
+<code>pagination</code> object) and filters with <code>query</code> (name or email), <code>role</code> and <code>active</code>
+(<code>true</code> or <code>false</code>). Deactivating an account (<code>{&quot;active&quot;: false}</code>) signs it out
+everywhere at once and keeps its data. Nobody can deactivate themselves or change their
+own role, so an administrator always remains; for the same reason the only active
+administrator cannot delete their own account (409 <code>last_administrator</code>).</p>
+<p><strong>Permissions.</strong> <code>PUT /users/{id}/permissions</code> takes the complete picture of what a
+student may consult beyond their group: <code>history_access</code>, a list of <code>excursion_ids</code> and a
+list of <code>reading_ids</code>. What is not in the body is taken away. The next download of that
+person's phone starts again from the beginning (see <a href="sync.html" target="_blank" rel="noopener">sync.md</a>).
+<code>POST /groups/{id}/permissions</code> (&quot;Concedi a tutto il gruppo&quot;) takes the same three keys
+and adds them to every member of the group at once, without taking anything away; at
+least one permission is needed (422 otherwise). It answers with the permissions each
+member has afterwards.</p>
+<p><strong>History.</strong> <code>GET /history/options</code> lists the water courses, the sampling points and the
+numeric fields that have readings. <code>GET /history/series?field=ph&amp;water_course=Piave</code> (or
+<code>sampling_point_id=...</code>) answers, for each year, how many values there are, the lowest,
+the highest, the mean and each value with the reading it comes from. A value written as
+&quot;under the detection limit&quot; of the instrument has a <code>qualifier</code> and stays out of the
+statistics.</p>
+<h2>Errors</h2>
+<p>Every error has the same body:</p>
+<pre><code class="language-json">{
+  &quot;error&quot;: { &quot;code&quot;: &quot;validation_failed&quot;, &quot;message&quot;: &quot;Dati non validi&quot; },
+  &quot;errors&quot;: { &quot;email&quot;: [&quot;è già registrata&quot;], &quot;password&quot;: [&quot;è troppo corta (minimo 8 caratteri)&quot;] }
+}
+</code></pre>
+<ul>
+<li><code>error.code</code> is a stable identifier: write the client logic on it.</li>
+<li><code>error.message</code> is a sentence for the person, in the language of the request.</li>
+<li><code>errors</code> exists only with status 422: the messages of each request field. Fields inside
+lists and objects are named with their path, for example <code>fields.2.min</code> or
+<code>content.values.ph</code>.</li>
+</ul>
+<table>
+<thead>
+<tr>
+<th>Status</th>
+<th>Code</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>400</td>
+<td><code>bad_request</code></td>
+<td>The request cannot be read (malformed JSON, a missing body, a NUL character)</td>
+</tr>
+<tr>
+<td>401</td>
+<td><code>invalid_credentials</code></td>
+<td>Wrong email or password</td>
+</tr>
+<tr>
+<td>401</td>
+<td><code>token_expired</code></td>
+<td>The access token has expired: refresh and retry</td>
+</tr>
+<tr>
+<td>401</td>
+<td><code>token_invalid</code></td>
+<td>No token, or a session that no longer exists: sign in again</td>
+</tr>
+<tr>
+<td>403</td>
+<td><code>forbidden</code></td>
+<td>The person may not do this</td>
+</tr>
+<tr>
+<td>403</td>
+<td><code>account_deactivated</code></td>
+<td>Sign-in of an account a teacher deactivated</td>
+</tr>
+<tr>
+<td>404</td>
+<td><code>not_found</code></td>
+<td>Unknown address, or something the person cannot see</td>
+</tr>
+<tr>
+<td>405</td>
+<td><code>method_not_allowed</code></td>
+<td>The address exists but not with this method</td>
+</tr>
+<tr>
+<td>406</td>
+<td><code>not_acceptable</code></td>
+<td>A format other than JSON was asked for</td>
+</tr>
+<tr>
+<td>409</td>
+<td><code>has_readings</code></td>
+<td>The excursion or the group has readings and cannot be deleted</td>
+</tr>
+<tr>
+<td>409</td>
+<td><code>last_administrator</code></td>
+<td>It would leave the system without an active administrator</td>
+</tr>
+<tr>
+<td>413</td>
+<td><code>payload_too_large</code></td>
+<td>The body or the file is over the limit</td>
+</tr>
+<tr>
+<td>422</td>
+<td><code>validation_failed</code></td>
+<td>Invalid data; see <code>errors</code></td>
+</tr>
+<tr>
+<td>422</td>
+<td><code>reset_code_invalid</code></td>
+<td>Wrong, expired or already used reset code</td>
+</tr>
+<tr>
+<td>429</td>
+<td><code>rate_limited</code></td>
+<td>Too many requests; wait for the seconds in the <code>Retry-After</code> header</td>
+</tr>
+<tr>
+<td>429</td>
+<td><code>login_blocked</code></td>
+<td>Too many wrong passwords for this email from this address</td>
+</tr>
+<tr>
+<td>500</td>
+<td><code>internal_error</code></td>
+<td>Unexpected failure; the developers are notified</td>
+</tr>
+<tr>
+<td>503</td>
+<td><code>service_unavailable</code></td>
+<td>The server cannot answer now; try again later</td>
+</tr>
+</tbody>
+</table>
+<p>Something that exists but that the person may not see answers 404, not 403, so that the
+answer does not reveal that it exists.</p>
+<p>One answer has no JSON body: a request that declares or sends more than 201 MB is cut off
+by the web server itself with a bare 413.</p>
+<h2>Limits</h2>
+<ul>
+<li>20 requests per second and 1200 per minute for each client address.</li>
+<li>Of those, 120 per minute for the calls that need no token (registration, login, token
+refresh, password reset), and 100 registrations per hour.</li>
+<li>Five wrong passwords in one minute for the same email from the same address block that
+pair for 15 minutes (<code>login_blocked</code>).</li>
+<li>Five reset code requests for the same email every 15 minutes.</li>
+<li>A JSON body is at most 20 MB; one push carries at most 200 versions and the content of
+one version is at most 256 kB.</li>
+</ul>
+<p>Requests from the same computer as the server (localhost) are never rate limited, so the
+limits do not get in the way during development. Every number is a setting: see the
+configuration guide of the backend.</p>
+<h2>Browser clients</h2>
+<p>A web page served from another origin (for example the web preview of the app) is subject
+to CORS. In development every <code>http://localhost:&lt;port&gt;</code> origin is allowed; elsewhere list
+the allowed origins in <code>CORS_ORIGINS</code>. The permission covers <code>/api/*</code> and the two probes
+<code>/health</code> and <code>/up</code>, and lets the page read the <code>Retry-After</code> header. Native mobile apps
+are not affected.</p>
+<h2>Examples with curl</h2>
+<p>The demo accounts and their password are in <code>db/seeds/accounts.rb</code>.</p>
+<pre><code class="language-bash"># Sign in with a demo account
+curl -s http://localhost:3000/api/v1/auth/login \
+  -H &quot;Content-Type: application/json&quot; \
+  -d '{&quot;email&quot;: &quot;studente01@prokirzin.test&quot;, &quot;password&quot;: &quot;&lt;password&gt;&quot;, &quot;device_id&quot;: &quot;my-laptop&quot;}'
+
+# Use the access token
+curl -s http://localhost:3000/api/v1/excursions -H &quot;Authorization: Bearer &lt;access_token&gt;&quot;
+
+# The same error in English
+curl -s http://localhost:3000/api/v1/me -H &quot;Accept-Language: en&quot;
+
+# What a visitor sees, without a token
+curl -s http://localhost:3000/api/v1/public/info
+</code></pre>
+<h2>Bruno</h2>
+<p><a href="https://www.usebruno.com" target="_blank" rel="noopener">Bruno</a> is a desktop HTTP client. Two ways to use it here:</p>
+<ul>
+<li><strong>The ready collection</strong> in <a href="prokirzin-bruno.zip" target="_blank" rel="noopener">prokirzin-bruno.zip</a>. Unzip it, in Bruno choose <em>Open Collection</em> and
+select the <code>prokirzin-bruno</code> folder, then pick the <strong>local</strong> environment in the top right corner. The
+requests are grouped by topic, store the tokens and the identifiers for you and carry
+tests. Run the folders from top to bottom the first time: the later requests use what
+the earlier ones created.</li>
+<li><strong>The OpenAPI file</strong>. In Bruno choose <em>Import Collection</em>, <em>OpenAPI V3 File</em> and select
+<a href="openapi.yaml" target="_blank" rel="noopener">openapi.yaml</a>. You get one request per endpoint with example bodies
+and answers, without the scripts and the tests.</li>
+</ul>
+<p>The collection also runs from the command line, against a running server with the demo
+data loaded:</p>
+<pre><code class="language-bash">cd doc/bruno
+npx @usebruno/cli run -r --env local --exclude-tags manual
+</code></pre>
+<p>The request <em>Reset password</em> needs the code from the email, so it is tagged <code>manual</code> and
+skipped by that command. Emails are in Mailpit (http://localhost:8025) or in <code>tmp/mails/</code>.</p>
+<h2>Keeping the reference up to date</h2>
+<p><code>doc/openapi.yaml</code> is generated from the request specs in <code>spec/requests</code>. After changing
+an endpoint, update its spec and run:</p>
+<pre><code class="language-bash">bin/rails rswag:specs:swaggerize
+</code></pre>
+<p>The CI workflow fails when the committed file differs from the generated one, and a test
+(<code>spec/requests/route_protection_spec.rb</code>) fails when a route is missing from it.</p>
+<h2>Glossary</h2>
+<p>The project documents are in Italian, the code and the API in English.</p>
+<table>
+<thead>
+<tr>
+<th>Italian (documents)</th>
+<th>English (code and API)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>visitatore</td>
+<td>visitor (a client without an account)</td>
+</tr>
+<tr>
+<td>studente</td>
+<td><code>student</code></td>
+</tr>
+<tr>
+<td>docente</td>
+<td><code>teacher</code></td>
+</tr>
+<tr>
+<td>amministratore</td>
+<td><code>admin</code></td>
+</tr>
+<tr>
+<td>registrazione</td>
+<td>registration, <code>register</code></td>
+</tr>
+<tr>
+<td>accesso</td>
+<td>sign in, <code>login</code></td>
+</tr>
+<tr>
+<td>uscita, escursione</td>
+<td>excursion</td>
+</tr>
+<tr>
+<td>gruppo</td>
+<td>group</td>
+</tr>
+<tr>
+<td>rilevazione</td>
+<td>reading</td>
+</tr>
+<tr>
+<td>versione</td>
+<td>version (of a reading)</td>
+</tr>
+<tr>
+<td>scheda, configurazione dei campi</td>
+<td>form, <code>configuration</code></td>
+</tr>
+<tr>
+<td>campo</td>
+<td>field</td>
+</tr>
+<tr>
+<td>disciplina (geologia, botanica, idrochimica)</td>
+<td><code>discipline</code> (<code>geology</code>, <code>botany</code>, <code>hydrochemistry</code>)</td>
+</tr>
+<tr>
+<td>punto di campionamento</td>
+<td>sampling point</td>
+</tr>
+<tr>
+<td>corso d'acqua</td>
+<td>water course</td>
+</tr>
+<tr>
+<td>allegato</td>
+<td>attachment</td>
+</tr>
+<tr>
+<td>catalogo botanico, specie</td>
+<td>botanical catalogue, species</td>
+</tr>
+<tr>
+<td>specie attese</td>
+<td>expected species</td>
+</tr>
+<tr>
+<td>autorizzazione</td>
+<td>permission (<code>access_grant</code> in the database)</td>
+</tr>
+<tr>
+<td>dati storici, confronto storico</td>
+<td>history</td>
+</tr>
+<tr>
+<td>conflitto</td>
+<td>conflict</td>
+</tr>
+<tr>
+<td>da verificare</td>
+<td><code>to_verify</code></td>
+</tr>
+<tr>
+<td>non misurato</td>
+<td><code>not_measured</code></td>
+</tr>
+<tr>
+<td>segna come verificato</td>
+<td><code>verified</code></td>
+</tr>
+<tr>
+<td>Utente eliminato</td>
+<td>the name shown for a deleted account</td>
+</tr>
+</tbody>
+</table>
+
+</main>
+</body>
+</html>

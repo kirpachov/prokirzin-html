@@ -1,0 +1,293 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Synchronisation of the readings - ProKirZin</title>
+  <link rel="icon" type="image/png" href="../logo.png">
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body>
+<main>
+<p><a href="../index.html#documentazione-api">← ProKirZin</a></p>
+<h1>Synchronisation of the readings</h1>
+<p>This page explains how the phones and the server exchange readings: what a version is,
+how to send and download, what the server checks and how conflicts are handled. The exact
+shape of every body is in <a href="openapi.yaml" target="_blank" rel="noopener">openapi.yaml</a> (<code>PushRequest</code>, <code>PushResult</code>,
+<code>PullResponse</code>, <code>Version</code>, <code>Content</code>).</p>
+<p>The requirements behind it are RF-20 (versions), RF-21 (synchronisation), RF-23 (relay
+through a group mate), RF-24 (conflicts) and RNF-01 (no data lost or stored twice).</p>
+<h2>The model in five sentences</h2>
+<ol>
+<li>A <strong>reading</strong> is identified by a UUIDv7 the phone creates offline. What never changes
+about it (excursion, group, discipline, who created it and when) is sent with its
+first version.</li>
+<li>Everything a person can edit is in a <strong>version</strong>: position, time, note, the values of
+the form, the list of attachments. Editing a reading means writing a new version; a
+stored version is never changed or deleted.</li>
+<li>Each version carries a <strong>vector clock</strong>: for every phone that ever edited the reading,
+how many edits of that phone the version includes.</li>
+<li>The server <strong>stores every version and never merges</strong>. It works out which version is
+current and whether the reading is in conflict by comparing the clocks.</li>
+<li>Phones <strong>download the versions in the order the server stored them</strong>, and keep an
+opaque cursor that says where they arrived.</li>
+</ol>
+<h2>A version</h2>
+<pre><code class="language-json">{
+  &quot;id&quot;: &quot;0193e0a2-5b1c-7c3d-9e4f-2a6b8c0d1e2f&quot;,
+  &quot;reading_id&quot;: &quot;0193e0a2-4f00-7a11-8b22-3c4d5e6f7a8b&quot;,
+  &quot;excursion_id&quot;: &quot;…&quot;,
+  &quot;group_id&quot;: &quot;…&quot;,
+  &quot;discipline&quot;: &quot;hydrochemistry&quot;,
+  &quot;reading_author_id&quot;: &quot;…&quot;,
+  &quot;reading_created_at&quot;: &quot;2026-05-12T08:41:10Z&quot;,
+  &quot;parent_ids&quot;: [],
+  &quot;configuration_id&quot;: &quot;…&quot;,
+  &quot;author_id&quot;: &quot;…&quot;,
+  &quot;device_id&quot;: &quot;phone-a&quot;,
+  &quot;edited_at&quot;: &quot;2026-05-12T08:41:10Z&quot;,
+  &quot;vector_clock&quot;: { &quot;phone-a&quot;: 1 },
+  &quot;content&quot;: {
+    &quot;position&quot;: { &quot;lat&quot;: 46.0812, &quot;lng&quot;: 12.2033, &quot;altitude&quot;: 380, &quot;accuracy&quot;: 6, &quot;source&quot;: &quot;gps&quot; },
+    &quot;recorded_at&quot;: &quot;2026-05-12T08:40:55Z&quot;,
+    &quot;note&quot;: &quot;Acqua limpida&quot;,
+    &quot;values&quot;: { &quot;water_course&quot;: &quot;Piave&quot;, &quot;ph&quot;: 7.4, &quot;temperature&quot;: 11.2 },
+    &quot;sampling_point&quot;: { &quot;id&quot;: &quot;…&quot;, &quot;name&quot;: &quot;Ponte di Vidor&quot; },
+    &quot;attachments&quot;: [ { &quot;id&quot;: &quot;…&quot;, &quot;kind&quot;: &quot;photo&quot;, &quot;annotation&quot;: { &quot;strokes&quot;: [] } } ]
+  }
+}
+</code></pre>
+<ul>
+<li><code>excursion_id</code>, <code>group_id</code>, <code>discipline</code>, <code>reading_author_id</code> and <code>reading_created_at</code>
+describe the reading. They are required in the first version the server receives and
+may be left out afterwards. When present they must match what the server knows, or the
+version is rejected with <code>reading_mismatch</code>.</li>
+<li><code>configuration_id</code> is the revision of the form the version was written with. The server
+checks the content against that revision, also after a teacher published a newer one.</li>
+<li><code>author_id</code> is who wrote this version; <code>reading_author_id</code> is who created the reading.
+They differ when a group mate edits somebody else's reading.</li>
+<li><code>device_id</code> is any stable identifier of the app installation, the same used at sign-in.
+The clock must contain it.</li>
+<li><code>parent_ids</code> are the versions this one was written on top of: none for the first, one
+for an edit, two or more for a merge. They are kept for the history view.</li>
+<li><code>content.values</code> are the values of the form, by field key.</li>
+<li><code>content.to_verify</code> lists the fields whose value is unusual. The server adds a field to
+it whenever the value is outside the warning limits of the form, whether or not the
+phone had marked it, and returns the list with the version. A field listed in
+<code>verified</code> is the exception.</li>
+<li><code>content.not_measured</code> lists the fields that could not be measured (&quot;non misurato&quot;,
+for example a broken pH probe). Such a field has no value, and a required one counts as
+filled in. A field with a value cannot be in the list.</li>
+<li><code>content.verified</code> lists the fields whose unusual value a teacher checked (&quot;Segna come
+verificato&quot;); they leave <code>to_verify</code>. The mark is a new version like any other change,
+so it stays in the history and reaches every phone. Only a version whose author is a
+teacher or an administrator can add a mark. A version written by anybody else keeps a
+mark only while the value is the same as in a version it follows that had the mark:
+editing another field keeps it, changing the value brings &quot;da verificare&quot; back. A mark
+the author may not set is dropped, the version itself is stored. Both lists are left
+out of the content when they are empty, as in the versions written before they existed;
+the app 1.1.0 ignores them.</li>
+<li><code>content.attachments</code> lists the files of the version; the files themselves are uploaded
+afterwards (see <a href="api.html" target="_blank" rel="noopener">api.md</a>). <code>annotation</code> is whatever the app draws over a photo:
+the server stores it and gives it back unchanged.</li>
+</ul>
+<p>In downloads each version also has <code>author_name</code>, <code>reading_author_name</code> (both &quot;Utente
+eliminato&quot; when the account no longer exists) and <code>received_at</code>.</p>
+<h2>Sending: <code>POST /api/v1/sync/push</code></h2>
+<pre><code class="language-json">{ &quot;versions&quot;: [ { ...version... }, { ...version... } ] }
+</code></pre>
+<p>The server answers 200 with one result per version, in the same order:</p>
+<pre><code class="language-json">{ &quot;results&quot;: [
+  { &quot;id&quot;: &quot;…&quot;, &quot;status&quot;: &quot;stored&quot; },
+  { &quot;id&quot;: &quot;…&quot;, &quot;status&quot;: &quot;duplicate&quot; },
+  { &quot;id&quot;: &quot;…&quot;, &quot;status&quot;: &quot;rejected&quot;, &quot;code&quot;: &quot;validation_failed&quot;, &quot;message&quot;: &quot;Dati non validi&quot;,
+    &quot;errors&quot;: { &quot;content.values.ph&quot;: [&quot;deve essere minore o uguale a 14&quot;] } }
+] }
+</code></pre>
+<table>
+<thead>
+<tr>
+<th>Status</th>
+<th>Meaning</th>
+<th>What the phone does</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>stored</code></td>
+<td>The version is on the server now</td>
+<td>Remove it from the queue</td>
+</tr>
+<tr>
+<td><code>duplicate</code></td>
+<td>The server already had a version with this identifier; nothing changed</td>
+<td>Remove it from the queue</td>
+</tr>
+<tr>
+<td><code>rejected</code></td>
+<td>The version cannot be stored; <code>code</code> says why</td>
+<td>Keep it, show the reason; sending it again unchanged will be rejected again</td>
+</tr>
+</tbody>
+</table>
+<p>Rules to rely on:</p>
+<ul>
+<li><strong>Sending twice is harmless.</strong> The identifier of the version decides: the second time
+the answer is <code>duplicate</code>. When the answer of a push is lost, send the same batch again.</li>
+<li><strong>Versions are independent.</strong> A rejected version does not stop the others of the batch
+and leaves no trace.</li>
+<li><strong>Order inside a batch matters only for a new reading</strong>: its first version must come
+before its edits. Send the queue in the order it was written.</li>
+<li><strong>A batch holds at most 200 versions</strong> (422 for the whole request otherwise) and the
+content of one version at most 256 kB (<code>too_large</code> for that version).</li>
+</ul>
+<table>
+<thead>
+<tr>
+<th>Rejection code</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>validation_failed</code></td>
+<td>A value is missing, of the wrong kind or outside the limits; <code>errors</code> says which</td>
+</tr>
+<tr>
+<td><code>not_in_group</code></td>
+<td>The sender is not in the group of the reading</td>
+</tr>
+<tr>
+<td><code>author_not_in_group</code></td>
+<td>The version names an author who is not in the group</td>
+</tr>
+<tr>
+<td><code>reading_mismatch</code></td>
+<td>The description of the reading differs from what the server knows</td>
+</tr>
+<tr>
+<td><code>configuration_not_found</code></td>
+<td>The form revision does not exist or belongs to another excursion or discipline</td>
+</tr>
+<tr>
+<td><code>group_not_found</code></td>
+<td>The group does not exist or belongs to another excursion</td>
+</tr>
+<tr>
+<td><code>invalid_clock</code></td>
+<td>The vector clock is malformed or does not count the device that wrote the version</td>
+</tr>
+<tr>
+<td><code>too_large</code></td>
+<td>The content is larger than the limit</td>
+</tr>
+</tbody>
+</table>
+<h3>Who may send what</h3>
+<ul>
+<li>A student sends versions of the readings of their own group.</li>
+<li>A student may send versions <strong>written by a group mate</strong> (RF-23): a phone with a
+connection relays what it received over Bluetooth. The version is stored under the name
+of who wrote it (<code>author_id</code>), and the server remembers separately who delivered it.</li>
+<li>Nobody can write in another group, or in the name of somebody outside the group.</li>
+<li>Teachers and administrators can write in every group.</li>
+<li>An author whose account was deleted is stored as nobody: a phone that still has an old
+copy cannot bring the name back (RF-05).</li>
+</ul>
+<p>The origin phone learns that its versions arrived in two ways: the relaying phone tells
+it over Bluetooth, using the per-version answers above, or it finds them in its next
+download, or it sends them itself and gets <code>duplicate</code>. All three are safe.</p>
+<h3>What the server checks in the content</h3>
+<p>The same things the app checks before saving (RF-16), against the form revision:</p>
+<ul>
+<li>required fields are present and not empty, or listed in <code>not_measured</code>;</li>
+<li>each value has the type of its field (<code>text</code>, <code>multiline</code>, <code>number</code>, <code>integer</code>,
+<code>choice</code>, <code>boolean</code>, <code>species_list</code>);</li>
+<li>a number is inside <code>min</code>..<code>max</code>; a choice is one of the options;</li>
+<li>no value belongs to a field the form does not have;</li>
+<li>latitude, longitude, altitude and accuracy are plausible, and times are real times
+between the years 2000 and 2100, so that a phone with a broken clock cannot win every
+comparison.</li>
+</ul>
+<p>A number can also be written as a detection limit of the instrument: <code>{&quot;lt&quot;: 0.5}</code> means
+&quot;less than 0.5&quot; and <code>{&quot;gt&quot;: 2000}</code> &quot;more than 2000&quot;. Such a value is stored as it is, is
+not compared with the limits of the field, and stays out of the statistics of the
+historical comparison.</p>
+<h2>Current version and conflicts</h2>
+<p>After storing a version the server looks at all the versions of the reading and finds the
+<strong>heads</strong>: the versions that no other version follows, according to the clocks. Version B
+follows version A when every counter of B is at least the counter of A and one is higher.</p>
+<ul>
+<li><strong>One head.</strong> It is the current version and <code>conflict</code> is false.</li>
+<li><strong>Several heads.</strong> Two phones edited without seeing each other. The reading is marked
+<code>conflict: true</code>; meanwhile the most recently edited head is shown as current. Both
+versions are kept and both reach every phone of the group.</li>
+<li><strong>A late older version</strong> (one that an existing version already follows) is stored in the
+history and changes nothing else.</li>
+</ul>
+<p>The example of the test plan (D4): both phones have the version <code>{A: 1, B: 1}</code>. Phone A
+changes the pH from 7 to 7.5 and writes <code>{A: 2, B: 1}</code>; phone B, without having seen it,
+changes the temperature from 15 to 17 and writes <code>{A: 1, B: 2}</code>. Neither follows the
+other: the server keeps both and flags the conflict.</p>
+<p><strong>The merge is the app's job</strong> (UC-12). The phone that sees the two versions joins the
+fields that do not clash, asks the person about the ones that do, and sends a new version
+whose clock takes the highest counter of each device and then counts one more edit of its
+own (<code>{A: 3, B: 2}</code> when phone A merges) and whose <code>parent_ids</code> name the two versions.
+That version follows both, so it becomes the only head and the conflict ends. If the
+person postpones the choice, nothing is sent and the reading stays in conflict.</p>
+<p><code>GET /api/v1/readings/{id}</code> returns the reading with <code>current_version_id</code>, <code>conflict</code> and
+all its versions, for the history view (UC-09). Restoring an old version is done the same
+way as any edit: a new version with the old values.</p>
+<h2>Downloading: <code>GET /api/v1/sync/pull</code></h2>
+<pre><code>GET /api/v1/sync/pull?cursor=&lt;cursor&gt;&amp;limit=200&amp;excursion_id=&lt;id&gt;
+</code></pre>
+<pre><code class="language-json">{ &quot;versions&quot;: [ ... ], &quot;next_cursor&quot;: &quot;1284-3f9a0c1d2e4b5a67&quot;, &quot;has_more&quot;: false, &quot;reset&quot;: false }
+</code></pre>
+<ul>
+<li>The first time send no cursor. Afterwards always send the <code>next_cursor</code> of the last
+answer, also when it brought no versions.</li>
+<li>Repeat while <code>has_more</code> is true. <code>limit</code> is 200 by default and at most 500.</li>
+<li><code>excursion_id</code> limits the download to one excursion. A cursor belongs to the scope it
+was issued for: keep one cursor per excursion, or one for everything, not both in the
+same variable.</li>
+<li>The answer contains every version the person may read: the readings of their group,
+plus what a teacher allowed. Teachers and administrators receive everything.</li>
+<li>A phone also receives back the versions it sent itself. Recognise them by identifier
+and skip them.</li>
+<li>Treat the cursor as an opaque text.</li>
+</ul>
+<h3><code>reset</code></h3>
+<p>When what the person may read has changed since the cursor was issued (they were moved to
+another group, a teacher gave or took away a permission), the cursor is no longer good.
+The server then starts again from the beginning and says so with <code>&quot;reset&quot;: true</code>. The
+phone must <strong>replace</strong> what it had downloaded for that scope with what arrives, so that
+readings it may no longer see disappear from the device. Versions still waiting in the
+queue of the phone are not touched. The same happens with a cursor the server cannot
+read.</p>
+<h3>Names that change</h3>
+<p>When somebody deletes their account, or their name is corrected, the versions that carry
+the name are placed again at the end of the download stream. Every phone receives them
+once more in its next download, with &quot;Utente eliminato&quot; or the new name, and updates its
+copy (RF-05). No reset is needed.</p>
+<h2>The whole round</h2>
+<p>A phone that comes back online does this, in this order:</p>
+<ol>
+<li>refresh the access token if it expired;</li>
+<li><code>GET /excursions</code>, to get new forms and group changes;</li>
+<li><code>POST /sync/push</code> with the queue, in batches of at most 200;</li>
+<li><code>POST /attachments</code> for each file whose version is on the server;</li>
+<li><code>GET /sync/pull</code> until <code>has_more</code> is false.</li>
+</ol>
+<p>Every step can be interrupted and repeated from the start without harm.</p>
+<h2>How the server keeps the order</h2>
+<p>Each stored version takes the next number of a database sequence, and the cursor is the
+last number the phone has seen. That is safe only if a version with a lower number can
+never appear after one with a higher number, which two requests finishing in the opposite
+order could cause. So everything that writes or moves versions (push, import, the
+anonymisation of a deleted account, a change of name) runs one at a time, behind a
+PostgreSQL advisory lock held until the transaction ends. Reading is never blocked. The code is in <code>app/lib/sync_stream.rb</code>, and
+the decision is recorded in ADR 0004 of the backend.</p>
+
+</main>
+</body>
+</html>

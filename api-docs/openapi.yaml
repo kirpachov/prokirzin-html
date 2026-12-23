@@ -1,0 +1,5805 @@
+---
+openapi: 3.0.3
+info:
+  title: ProKirZin API
+  version: v1
+  description: |
+    REST API of ProKirZin, the offline-first app for the field readings of geology,
+    botany and hydrochemistry: accounts, excursions with their groups and forms, the
+    synchronisation of the readings, attachments, the botanical catalogue, the teacher's
+    area and the public information.
+
+    **Conventions**
+
+    - JSON in and out, flat request bodies (no root key), `Content-Type: application/json`.
+    - Identifiers are UUID strings (version 7).
+    - Protected endpoints need `Authorization: Bearer <access_token>`.
+    - Messages are Italian by default; send `Accept-Language: en` for English.
+    - Unknown fields in a request body are ignored, except inside the content of a
+      reading, where they are an error.
+    - Times are ISO 8601 in UTC. Collections that can grow are paged with `page` and
+      `per_page` and answer with a `pagination` object.
+    - `GET` answers carry an `ETag`: send it back in `If-None-Match` and an unchanged
+      answer comes as `304` without a body.
+
+    **Sessions**
+
+    Login and registration return an access token (JWT, valid one hour) and a refresh
+    token (valid thirty days). When a call answers `401` with the code `token_expired`,
+    call `POST /api/v1/auth/refresh` with the refresh token, store the two new tokens
+    and retry. Each refresh replaces the refresh token; the one just replaced is still
+    accepted until the new one is used, so a client that lost the answer can repeat the call.
+
+    **Synchronisation**
+
+    The phone is the place where readings are written; the server keeps every version
+    and never merges. A phone sends its queue with `POST /api/v1/sync/push` and asks for
+    what is new with `GET /api/v1/sync/pull`. Both can be repeated safely: versions are
+    recognised by the identifier generated on the phone. Two versions of a reading that
+    do not follow each other (see `vector_clock`) leave it in `conflict` until a phone
+    sends a version whose `parent_ids` name both. The complete walk-through is in
+    `doc/sync.md`.
+
+    **Who can do what**
+
+    Students read and write the readings of their own group. Teachers and
+    administrators read and write everything and manage excursions, accounts and the
+    catalogue. A teacher can let a student read more (a whole excursion, single
+    readings, the history). The `permissions` object of the signed-in user tells the
+    app which sections to show.
+
+    **Errors**
+
+    Every error has the same body. `error.code` is a stable identifier for programs,
+    `error.message` is a sentence for people in the request language. `errors` (field
+    name to list of messages) is present only on `422`.
+
+    ```json
+    { "error": { "code": "validation_failed", "message": "Dati non validi" },
+      "errors": { "email": ["è già registrata"] } }
+    ```
+
+    | Status | Codes |
+    |---|---|
+    | 400 | `bad_request` |
+    | 401 | `invalid_credentials`, `token_invalid`, `token_expired` |
+    | 403 | `forbidden`, `account_deactivated` |
+    | 404 | `not_found` (also for what exists but the caller may not see) |
+    | 405 | `method_not_allowed` |
+    | 406 | `not_acceptable` |
+    | 409 | `has_readings`, `last_administrator` |
+    | 413 | `payload_too_large` |
+    | 422 | `validation_failed`, `reset_code_invalid` |
+    | 429 | `rate_limited`, `login_blocked` (see the `Retry-After` header) |
+    | 500 | `internal_error` |
+    | 503 | `service_unavailable` |
+servers:
+- url: https://api.prokirzin.online
+  description: Test server
+- url: http://localhost:3000
+  description: Local development
+- url: http://10.0.2.2:3000
+  description: Local development, from the Android emulator
+tags:
+- name: Authentication
+  description: Registration, login, token refresh, logout and forgotten password
+- name: Account
+  description: The signed-in user's own account
+- name: Excursions
+  description: Excursions, their groups, the forms of the readings and the expected
+    species (RF-08, RF-17)
+- name: Synchronisation
+  description: Exchange of the readings between the phones and the server (RF-20,
+    RF-21, RF-23, RF-24)
+- name: Readings
+  description: Readings with their history, and the sampling points
+- name: Attachments
+  description: Photos, voice notes and videos of the readings (RF-13)
+- name: Botanical catalogue
+  description: Species and their pictures, consulted offline (RF-10)
+- name: Users
+  description: Accounts, roles and permissions, for teachers and administrators (RF-07,
+    UC-20, UC-21)
+- name: History
+  description: Comparison with the previous years (RF-11, UC-18)
+- name: Public
+  description: What a visitor without an account can read (RF-01)
+- name: Health
+  description: Probes for monitoring and deployment, and the welcome answer
+security:
+- bearer_auth: []
+paths:
+  "/api/v1/attachments":
+    post:
+      summary: Upload a file of a reading
+      tags:
+      - Attachments
+      operationId: uploadAttachment
+      description: |
+        Stores a photo, a voice note or a video of a reading (RF-13). The phone first sends
+        the version, which lists its attachments in `content.attachments`, then uploads each
+        file under the identifier it gave it there.
+
+        Uploading the same identifier again answers `200` with the stored attachment and
+        changes nothing: an upload whose answer was lost can simply be repeated.
+
+        | Kind | Accepted formats | Largest file |
+        |---|---|---|
+        | `photo` | JPEG, PNG, WebP, HEIC | 15 MB |
+        | `audio` | M4A/AAC, MP3, OGG, WAV, WebM, AMR, 3GP | 25 MB |
+        | `video` | MP4, MOV, WebM, 3GP, Matroska | 200 MB |
+
+        Pictures and videos are recognised from their content, not from the file name or the
+        declared type. Only who may write in the group of the reading can upload.
+
+        What a person draws over a photo is not uploaded here: it is the `annotation` of the
+        attachment inside the content of the version, so it is versioned and synchronised.
+      security:
+      - bearer_auth: []
+      parameters:
+      - "$ref": "#/components/parameters/accept_language"
+      responses:
+        '201':
+          description: The stored attachment
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/AttachmentEnvelope"
+        '200':
+          description: The file was already stored
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/AttachmentEnvelope"
+        '422':
+          description: Invalid upload
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/ValidationError"
+        '403':
+          description: The caller may not write in the group of the reading
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+        '401':
+          description: Missing, invalid or expired access token
+          content:
+            application/json:
+              examples:
+                token_invalid:
+                  value:
+                    error:
+                      code: token_invalid
+                      message: Sessione non valida, effettua di nuovo l'accesso
+                  summary: No token, a forged token or a session that no longer exists
+                token_expired:
+                  value:
+                    error:
+                      code: token_expired
+                      message: Sessione scaduta
+                  summary: 'The access token has expired: call POST /api/v1/auth/refresh
+                    and retry'
+              schema:
+                "$ref": "#/components/schemas/Error"
+      requestBody:
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required:
+              - id
+              - version_id
+              - kind
+              - file
+              properties:
+                id:
+                  type: string
+                  format: uuid
+                  description: The identifier the phone gave the file in `content.attachments`
+                version_id:
+                  type: string
+                  format: uuid
+                  description: The version the file belongs to. It must be on the
+                    server already.
+                reading_id:
+                  type: string
+                  format: uuid
+                  description: 'Optional: checked against the version when present'
+                kind:
+                  type: string
+                  enum:
+                  - photo
+                  - audio
+                  - video
+                file:
+                  type: string
+                  format: binary
+        required: true
+  "/api/v1/attachments/{id}":
+    parameters:
+    - name: id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    get:
+      summary: Describe an attachment
+      tags:
+      - Attachments
+      operationId: showAttachment
+      description: 'The description of a stored file. `404` means the file has not
+        been uploaded yet (or that the caller may not read its reading): the phone
+        that has it will upload it at its next synchronisation.'
+      security:
+      - bearer_auth: []
+      parameters:
+      - "$ref": "#/components/parameters/accept_language"
+      responses:
+        '200':
+          description: The attachment
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/AttachmentEnvelope"
+        '404':
+          description: Not uploaded yet, or not readable by the caller
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+        '401':
+          description: Missing, invalid or expired access token
+          content:
+            application/json:
+              examples:
+                token_invalid:
+                  value:
+                    error:
+                      code: token_invalid
+                      message: Sessione non valida, effettua di nuovo l'accesso
+                  summary: No token, a forged token or a session that no longer exists
+                token_expired:
+                  value:
+                    error:
+                      code: token_expired
+                      message: Sessione scaduta
+                  summary: 'The access token has expired: call POST /api/v1/auth/refresh
+                    and retry'
+              schema:
+                "$ref": "#/components/schemas/Error"
+  "/api/v1/attachments/{id}/file":
+    parameters:
+    - name: id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    get:
+      summary: Download the file of an attachment
+      tags:
+      - Attachments
+      operationId: downloadAttachment
+      description: The bytes of the file, for who may read the reading. Supports `Range`
+        requests, so a video can be resumed or played while it downloads.
+      security:
+      - bearer_auth: []
+      parameters:
+      - "$ref": "#/components/parameters/accept_language"
+      responses:
+        '200':
+          description: The file
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+            application/json:
+              schema:
+                type: string
+                format: binary
+        '404':
+          description: Not uploaded yet, or not readable by the caller
+          content:
+            application/octet-stream:
+              schema:
+                "$ref": "#/components/schemas/Error"
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+        '401':
+          description: Missing, invalid or expired access token
+          content:
+            application/json:
+              examples:
+                token_invalid:
+                  value:
+                    error:
+                      code: token_invalid
+                      message: Sessione non valida, effettua di nuovo l'accesso
+                  summary: No token, a forged token or a session that no longer exists
+                token_expired:
+                  value:
+                    error:
+                      code: token_expired
+                      message: Sessione scaduta
+                  summary: 'The access token has expired: call POST /api/v1/auth/refresh
+                    and retry'
+              schema:
+                "$ref": "#/components/schemas/Error"
+            application/octet-stream:
+              schema:
+                "$ref": "#/components/schemas/Error"
+  "/api/v1/auth/login":
+    post:
+      summary: Sign in
+      tags:
+      - Authentication
+      operationId: login
+      description: Checks the credentials and opens a session for the device (RF-03).
+        Sending the same `device_id` again replaces the session of that device. After
+        5 wrong passwords in one minute for the same email from the same address,
+        that pair is blocked for 15 minutes.
+      security: []
+      parameters:
+      - "$ref": "#/components/parameters/accept_language"
+      responses:
+        '200':
+          description: Signed in
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/AuthSession"
+        '401':
+          description: Wrong email or password
+          content:
+            application/json:
+              examples:
+                invalid_credentials:
+                  value:
+                    error:
+                      code: invalid_credentials
+                      message: Email o password non corretti
+                  summary: Same answer for an unknown email and for a wrong password
+              schema:
+                "$ref": "#/components/schemas/Error"
+        '422':
+          description: Missing email or password
+          content:
+            application/json:
+              examples:
+                validation_failed:
+                  value:
+                    error:
+                      code: validation_failed
+                      message: Dati non validi
+                    errors:
+                      password:
+                      - è obbligatorio
+                  summary: The password is missing
+              schema:
+                "$ref": "#/components/schemas/ValidationError"
+        '429':
+          description: Too many failed attempts for this email from this address,
+            or too many requests
+          headers:
+            Retry-After:
+              schema:
+                type: integer
+              description: Seconds to wait before trying again
+          content:
+            application/json:
+              examples:
+                login_blocked:
+                  value:
+                    error:
+                      code: login_blocked
+                      message: Troppi tentativi di accesso falliti, riprova più tardi
+                  summary: 5 wrong passwords in one minute for this email from this
+                    address
+                rate_limited:
+                  value:
+                    error:
+                      code: rate_limited
+                      message: Troppe richieste, riprova tra poco
+                  summary: Too many requests from this address (any endpoint can answer
+                    this)
+              schema:
+                "$ref": "#/components/schemas/Error"
+      requestBody:
+        content:
+          application/json:
+            schema:
+              "$ref": "#/components/schemas/LoginRequest"
+        required: true
+  "/api/v1/auth/logout":
+    delete:
+      summary: Sign out of this device
+      tags:
+      - Authentication
+      operationId: logout
+      description: 'Ends the session of the access token: the access token and its
+        refresh token stop working at once. Other devices of the same user stay signed
+        in.'
+      security:
+      - bearer_auth: []
+      responses:
+        '204':
+          description: Signed out
+        '401':
+          description: Missing, invalid or expired access token
+          content:
+            application/json:
+              examples:
+                token_invalid:
+                  value:
+                    error:
+                      code: token_invalid
+                      message: Sessione non valida, effettua di nuovo l'accesso
+                  summary: No token, a forged token or a session that no longer exists
+                token_expired:
+                  value:
+                    error:
+                      code: token_expired
+                      message: Sessione scaduta
+                  summary: 'The access token has expired: call POST /api/v1/auth/refresh
+                    and retry'
+              schema:
+                "$ref": "#/components/schemas/Error"
+  "/api/v1/auth/password/forgot":
+    post:
+      summary: Ask for a password reset code
+      tags:
+      - Authentication
+      operationId: forgotPassword
+      description: Emails a six-digit code, valid 15 minutes, to the address if it
+        belongs to an account. The answer is the same when it does not, so the endpoint
+        cannot be used to discover who is registered. Asking again replaces the previous
+        code. At most 5 requests per email every 15 minutes.
+      security: []
+      parameters:
+      - "$ref": "#/components/parameters/accept_language"
+      responses:
+        '202':
+          description: 'Accepted: the code is on its way if the address has an account'
+        '422':
+          description: Missing email
+          content:
+            application/json:
+              examples:
+                validation_failed:
+                  value:
+                    error:
+                      code: validation_failed
+                      message: Dati non validi
+                    errors:
+                      email:
+                      - è obbligatorio
+                  summary: The email is missing
+              schema:
+                "$ref": "#/components/schemas/ValidationError"
+        '429':
+          description: Too many requests for this email
+          headers:
+            Retry-After:
+              schema:
+                type: integer
+              description: Seconds to wait before trying again
+          content:
+            application/json:
+              examples:
+                rate_limited:
+                  value:
+                    error:
+                      code: rate_limited
+                      message: Troppe richieste, riprova tra poco
+                  summary: More than 5 requests for this email in 15 minutes
+              schema:
+                "$ref": "#/components/schemas/Error"
+      requestBody:
+        content:
+          application/json:
+            schema:
+              "$ref": "#/components/schemas/ForgotPasswordRequest"
+        required: true
+  "/api/v1/auth/password/reset":
+    post:
+      summary: Choose a new password with the emailed code
+      tags:
+      - Authentication
+      operationId: resetPassword
+      description: Sets a new password using the code sent by `POST /api/v1/auth/password/forgot`.
+        The code works once. Every device of the user is signed out and a notice is
+        emailed (RF-04). After 5 wrong codes the code is discarded and a new one must
+        be requested.
+      security: []
+      parameters:
+      - "$ref": "#/components/parameters/accept_language"
+      responses:
+        '204':
+          description: Password changed
+        '422':
+          description: Wrong or expired code, or a password that is not acceptable
+          content:
+            application/json:
+              examples:
+                reset_code_invalid:
+                  value:
+                    error:
+                      code: reset_code_invalid
+                      message: Il codice non è valido o è scaduto
+                    errors:
+                      code:
+                      - non è valido o è scaduto
+                  summary: Wrong, expired or already used code
+                validation_failed:
+                  value:
+                    error:
+                      code: validation_failed
+                      message: Dati non validi
+                    errors:
+                      password:
+                      - è troppo corta (minimo 8 caratteri)
+                  summary: 'Right code, password too short: the code can be used again'
+              schema:
+                "$ref": "#/components/schemas/ValidationError"
+      requestBody:
+        content:
+          application/json:
+            schema:
+              "$ref": "#/components/schemas/ResetPasswordRequest"
+        required: true
+  "/api/v1/auth/refresh":
+    post:
+      summary: Get new tokens with a refresh token
+      tags:
+      - Authentication
+      operationId: refreshTokens
+      description: Exchanges a refresh token for a new access token and a new refresh
+        token, and extends the session by thirty days. Store both new tokens. The
+        refresh token you sent keeps working until the new one is used, so the call
+        can be repeated when its answer was lost; after that it is rejected.
+      security: []
+      parameters: []
+      responses:
+        '200':
+          description: New tokens
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/AuthSession"
+        '401':
+          description: Unknown, expired or superseded refresh token
+          content:
+            application/json:
+              examples:
+                token_invalid:
+                  value:
+                    error:
+                      code: token_invalid
+                      message: Sessione non valida, effettua di nuovo l'accesso
+                  summary: The user must sign in again
+              schema:
+                "$ref": "#/components/schemas/Error"
+        '422':
+          description: Missing refresh token
+          content:
+            application/json:
+              examples:
+                validation_failed:
+                  value:
+                    error:
+                      code: validation_failed
+                      message: Dati non validi
+                    errors:
+                      refresh_token:
+                      - è obbligatorio
+                  summary: The refresh token is missing
+              schema:
+                "$ref": "#/components/schemas/ValidationError"
+      requestBody:
+        content:
+          application/json:
+            schema:
+              "$ref": "#/components/schemas/RefreshRequest"
+        required: true
+  "/api/v1/auth/register":
+    post:
+      summary: Register a new account
+      tags:
+      - Authentication
+      operationId: register
+      description: 'Creates a student account (RF-02) and signs it in on the calling
+        device: the answer is the same as a login. A notice is emailed to the new
+        address (RF-04). Depending on the server configuration only some email domains
+        may be allowed.'
+      security: []
+      parameters:
+      - "$ref": "#/components/parameters/accept_language"
+      responses:
+        '201':
+          description: Account created and signed in
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/AuthSession"
+        '422':
+          description: Invalid data
+          content:
+            application/json:
+              examples:
+                validation_failed:
+                  value:
+                    error:
+                      code: validation_failed
+                      message: Dati non validi
+                    errors:
+                      email:
+                      - è già registrata
+                      password:
+                      - è troppo corta (minimo 8 caratteri)
+                  summary: Email already registered and password too short
+              schema:
+                "$ref": "#/components/schemas/ValidationError"
+      requestBody:
+        content:
+          application/json:
+            schema:
+              "$ref": "#/components/schemas/RegisterRequest"
+        required: true
+  "/api/v1/configuration_templates":
+    get:
+      summary: Default forms
+      tags:
+      - Excursions
+      operationId: listConfigurationTemplates
+      description: 'The fields every new excursion starts with, per discipline: the
+        starting point of the form editor. Teachers and administrators only.'
+      security:
+      - bearer_auth: []
+      parameters:
+      - "$ref": "#/components/parameters/accept_language"
+      responses:
+        '200':
+          description: The default fields of each discipline
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/ConfigurationTemplates"
+        '403':
+          description: The signed-in person is a student
+          content:
+            application/json:
+              examples:
+                forbidden:
+                  value:
+                    error:
+                      code: forbidden
+                      message: Non hai i permessi per questa operazione
+              schema:
+                "$ref": "#/components/schemas/Error"
+        '401':
+          description: Missing, invalid or expired access token
+          content:
+            application/json:
+              examples:
+                token_invalid:
+                  value:
+                    error:
+                      code: token_invalid
+                      message: Sessione non valida, effettua di nuovo l'accesso
+                  summary: No token, a forged token or a session that no longer exists
+                token_expired:
+                  value:
+                    error:
+                      code: token_expired
+                      message: Sessione scaduta
+                  summary: 'The access token has expired: call POST /api/v1/auth/refresh
+                    and retry'
+              schema:
+                "$ref": "#/components/schemas/Error"
+  "/api/v1/excursions/{excursion_id}/configurations/{discipline}":
+    parameters:
+    - name: excursion_id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    - name: discipline
+      in: path
+      required: true
+      schema:
+        type: string
+        pattern: "^[a-z][a-z0-9_]{1,39}$"
+        example: hydrochemistry
+      description: geology, botany, hydrochemistry, or the name of a new kind of reading
+    put:
+      summary: Publish the form of a discipline
+      tags:
+      - Excursions
+      operationId: publishConfiguration
+      description: 'Replaces the fields asked for a discipline in this excursion (RF-17,
+        UC-19): which values, which are required, the impossible limits (`min`, `max`)
+        and the unusual ones (`warn_min`, `warn_max`). The list becomes a new revision;
+        the earlier ones stay, so the readings written with them remain readable.
+        Sending the current fields again creates nothing. The phones receive the new
+        revision at their next synchronisation and use it for new versions. Teachers
+        and administrators only.'
+      security:
+      - bearer_auth: []
+      parameters:
+      - "$ref": "#/components/parameters/accept_language"
+      responses:
+        '200':
+          description: The form that is now current
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/ConfigurationEnvelope"
+        '422':
+          description: Invalid fields
+          content:
+            application/json:
+              examples:
+                validation_failed:
+                  value:
+                    error:
+                      code: validation_failed
+                      message: Dati non validi
+                    errors:
+                      fields.1.max:
+                      - non può essere inferiore al minimo
+                  summary: A maximum below the minimum
+              schema:
+                "$ref": "#/components/schemas/ValidationError"
+        '403':
+          description: The signed-in person is a student
+          content:
+            application/json:
+              examples:
+                forbidden:
+                  value:
+                    error:
+                      code: forbidden
+                      message: Non hai i permessi per questa operazione
+              schema:
+                "$ref": "#/components/schemas/Error"
+        '401':
+          description: Missing, invalid or expired access token
+          content:
+            application/json:
+              examples:
+                token_invalid:
+                  value:
+                    error:
+                      code: token_invalid
+                      message: Sessione non valida, effettua di nuovo l'accesso
+                  summary: No token, a forged token or a session that no longer exists
+                token_expired:
+                  value:
+                    error:
+                      code: token_expired
+                      message: Sessione scaduta
+                  summary: 'The access token has expired: call POST /api/v1/auth/refresh
+                    and retry'
+              schema:
+                "$ref": "#/components/schemas/Error"
+      requestBody:
+        content:
+          application/json:
+            schema:
+              "$ref": "#/components/schemas/ConfigurationRequest"
+        required: true
+  "/api/v1/excursions/{excursion_id}/expected_species":
+    parameters:
+    - name: excursion_id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    put:
+      summary: Set the expected species
+      tags:
+      - Excursions
+      operationId: setExpectedSpecies
+      description: Replaces the list of the species of the catalogue expected in the
+        area (UC-02b). The app proposes them first when a student records a plant.
+        Teachers and administrators only.
+      security:
+      - bearer_auth: []
+      parameters:
+      - "$ref": "#/components/parameters/accept_language"
+      responses:
+        '200':
+          description: The expected species
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/ExpectedSpecies"
+        '422':
+          description: A species is not in the catalogue
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/ValidationError"
+        '403':
+          description: The signed-in person is a student
+          content:
+            application/json:
+              examples:
+                forbidden:
+                  value:
+                    error:
+                      code: forbidden
+                      message: Non hai i permessi per questa operazione
+              schema:
+                "$ref": "#/components/schemas/Error"
+        '401':
+          description: Missing, invalid or expired access token
+          content:
+            application/json:
+              examples:
+                token_invalid:
+                  value:
+                    error:
+                      code: token_invalid
+                      message: Sessione non valida, effettua di nuovo l'accesso
+                  summary: No token, a forged token or a session that no longer exists
+                token_expired:
+                  value:
+                    error:
+                      code: token_expired
+                      message: Sessione scaduta
+                  summary: 'The access token has expired: call POST /api/v1/auth/refresh
+                    and retry'
+              schema:
+                "$ref": "#/components/schemas/Error"
+      requestBody:
+        content:
+          application/json:
+            schema:
+              "$ref": "#/components/schemas/ExpectedSpeciesRequest"
+        required: true
+  "/api/v1/excursions":
+    get:
+      summary: List my excursions
+      tags:
+      - Excursions
+      operationId: listExcursions
+      description: |-
+        Everything a phone keeps to work offline (UC-10): the excursions the caller takes part in, with the groups, every revision of the forms and the expected species. Teachers and administrators receive every excursion. Newest first.
+
+        A group shows its members and its Bluetooth key only to who may write in it: its own members and the teachers.
+      security:
+      - bearer_auth: []
+      parameters:
+      - "$ref": "#/components/parameters/accept_language"
+      responses:
+        '200':
+          description: The excursions
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/ExcursionList"
+        '401':
+          description: Missing, invalid or expired access token
+          content:
+            application/json:
+              examples:
+                token_invalid:
+                  value:
+                    error:
+                      code: token_invalid
+                      message: Sessione non valida, effettua di nuovo l'accesso
+                  summary: No token, a forged token or a session that no longer exists
+                token_expired:
+                  value:
+                    error:
+                      code: token_expired
+                      message: Sessione scaduta
+                  summary: 'The access token has expired: call POST /api/v1/auth/refresh
+                    and retry'
+              schema:
+                "$ref": "#/components/schemas/Error"
+    post:
+      summary: Create an excursion
+      tags:
+      - Excursions
+      operationId: createExcursion
+      description: Creates an excursion (RF-08, UC-19) with the default form of each
+        discipline (see GET /api/v1/configuration_templates). Groups are added afterwards.
+        Teachers and administrators only.
+      security:
+      - bearer_auth: []
+      parameters:
+      - "$ref": "#/components/parameters/accept_language"
+      responses:
+        '201':
+          description: The new excursion
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/ExcursionEnvelope"
+        '422':
+          description: Invalid data
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/ValidationError"
+        '403':
+          description: The signed-in person is a student
+          content:
+            application/json:
+              examples:
+                forbidden:
+                  value:
+                    error:
+                      code: forbidden
+                      message: Non hai i permessi per questa operazione
+              schema:
+                "$ref": "#/components/schemas/Error"
+        '401':
+          description: Missing, invalid or expired access token
+          content:
+            application/json:
+              examples:
+                token_invalid:
+                  value:
+                    error:
+                      code: token_invalid
+                      message: Sessione non valida, effettua di nuovo l'accesso
+                  summary: No token, a forged token or a session that no longer exists
+                token_expired:
+                  value:
+                    error:
+                      code: token_expired
+                      message: Sessione scaduta
+                  summary: 'The access token has expired: call POST /api/v1/auth/refresh
+                    and retry'
+              schema:
+                "$ref": "#/components/schemas/Error"
+      requestBody:
+        content:
+          application/json:
+            schema:
+              "$ref": "#/components/schemas/ExcursionRequest"
+        required: true
+  "/api/v1/excursions/{id}":
+    get:
+      summary: Show an excursion
+      tags:
+      - Excursions
+      operationId: showExcursion
+      description: One excursion, in the same shape as the list.
+      security:
+      - bearer_auth: []
+      parameters:
+      - "$ref": "#/components/parameters/accept_language"
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        '200':
+          description: The excursion
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/ExcursionEnvelope"
+        '404':
+          description: No such excursion, or not one the caller takes part in
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+        '401':
+          description: Missing, invalid or expired access token
+          content:
+            application/json:
+              examples:
+                token_invalid:
+                  value:
+                    error:
+                      code: token_invalid
+                      message: Sessione non valida, effettua di nuovo l'accesso
+                  summary: No token, a forged token or a session that no longer exists
+                token_expired:
+                  value:
+                    error:
+                      code: token_expired
+                      message: Sessione scaduta
+                  summary: 'The access token has expired: call POST /api/v1/auth/refresh
+                    and retry'
+              schema:
+                "$ref": "#/components/schemas/Error"
+    parameters:
+    - name: id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    patch:
+      summary: Update an excursion
+      tags:
+      - Excursions
+      operationId: updateExcursion
+      description: 'Changes the fields sent and leaves the others as they are. `area:
+        null` removes the box. Teachers and administrators only.'
+      security:
+      - bearer_auth: []
+      parameters:
+      - "$ref": "#/components/parameters/accept_language"
+      responses:
+        '200':
+          description: The updated excursion
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/ExcursionEnvelope"
+        '422':
+          description: Invalid data
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/ValidationError"
+        '403':
+          description: The signed-in person is a student
+          content:
+            application/json:
+              examples:
+                forbidden:
+                  value:
+                    error:
+                      code: forbidden
+                      message: Non hai i permessi per questa operazione
+              schema:
+                "$ref": "#/components/schemas/Error"
+        '401':
+          description: Missing, invalid or expired access token
+          content:
+            application/json:
+              examples:
+                token_invalid:
+                  value:
+                    error:
+                      code: token_invalid
+                      message: Sessione non valida, effettua di nuovo l'accesso
+                  summary: No token, a forged token or a session that no longer exists
+                token_expired:
+                  value:
+                    error:
+                      code: token_expired
+                      message: Sessione scaduta
+                  summary: 'The access token has expired: call POST /api/v1/auth/refresh
+                    and retry'
+              schema:
+                "$ref": "#/components/schemas/Error"
+      requestBody:
+        content:
+          application/json:
+            schema:
+              "$ref": "#/components/schemas/ExcursionUpdateRequest"
+        required: true
+    delete:
+      summary: Delete an excursion
+      tags:
+      - Excursions
+      operationId: deleteExcursion
+      description: 'Deletes an excursion with its groups and forms, as long as it
+        has no readings: collected data is never deleted through the API. Teachers
+        and administrators only.'
+      security:
+      - bearer_auth: []
+      parameters:
+      - "$ref": "#/components/parameters/accept_language"
+      responses:
+        '204':
+          description: Excursion deleted
+        '409':
+          description: The excursion has readings
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+        '403':
+          description: The signed-in person is a student
+          content:
+            application/json:
+              examples:
+                forbidden:
+                  value:
+                    error:
+                      code: forbidden
+                      message: Non hai i permessi per questa operazione
+              schema:
+                "$ref": "#/components/schemas/Error"
+        '401':
+          description: Missing, invalid or expired access token
+          content:
+            application/json:
+              examples:
+                token_invalid:
+                  value:
+                    error:
+                      code: token_invalid
+                      message: Sessione non valida, effettua di nuovo l'accesso
+                  summary: No token, a forged token or a session that no longer exists
+                token_expired:
+                  value:
+                    error:
+                      code: token_expired
+                      message: Sessione scaduta
+                  summary: 'The access token has expired: call POST /api/v1/auth/refresh
+                    and retry'
+              schema:
+                "$ref": "#/components/schemas/Error"
+  "/api/v1/excursions/{id}/export":
+    parameters:
+    - name: id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    get:
+      summary: Export an excursion
+      tags:
+      - Excursions
+      operationId: exportExcursion
+      description: 'A whole excursion in one JSON document (RF-15): its description,
+        groups, every revision of the forms, the expected species and all the readings
+        with all their versions. Keep it as an archive or give it to POST /api/v1/excursions/import.
+        People appear by identifier only: the file holds no names and no email addresses.
+        Attached files are not included. Teachers and administrators only.'
+      security:
+      - bearer_auth: []
+      parameters:
+      - "$ref": "#/components/parameters/accept_language"
+      responses:
+        '200':
+          description: The excursion file
+          headers:
+            Content-Disposition:
+              schema:
+                type: string
+              description: attachment, with a file name made from the excursion
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/ExcursionFile"
+        '403':
+          description: The signed-in person is a student
+          content:
+            application/json:
+              examples:
+                forbidden:
+                  value:
+                    error:
+                      code: forbidden
+                      message: Non hai i permessi per questa operazione
+              schema:
+                "$ref": "#/components/schemas/Error"
+        '401':
+          description: Missing, invalid or expired access token
+          content:
+            application/json:
+              examples:
+                token_invalid:
+                  value:
+                    error:
+                      code: token_invalid
+                      message: Sessione non valida, effettua di nuovo l'accesso
+                  summary: No token, a forged token or a session that no longer exists
+                token_expired:
+                  value:
+                    error:
+                      code: token_expired
+                      message: Sessione scaduta
+                  summary: 'The access token has expired: call POST /api/v1/auth/refresh
+                    and retry'
+              schema:
+                "$ref": "#/components/schemas/Error"
+  "/api/v1/excursions/import":
+    post:
+      summary: Import an excursion
+      tags:
+      - Excursions
+      operationId: importExcursion
+      description: |-
+        Creates a new excursion from a file made by the export (RF-15). The body is the file as it is.
+
+        - The excursion, its groups and its forms keep their identifiers when these are free on this server and get new ones otherwise.
+        - Readings and versions always keep theirs. A reading that is already on the server is left where it is and counted in `skipped_readings`: importing a file twice never doubles the measurements.
+        - Members and authors whose account exists here are linked. Unknown members are left out; readings of unknown authors show as written by a deleted user.
+        - Every version is checked against its form like a version sent by a phone. One invalid value and nothing is imported.
+
+        Teachers and administrators only.
+      security:
+      - bearer_auth: []
+      parameters:
+      - "$ref": "#/components/parameters/accept_language"
+      responses:
+        '201':
+          description: The imported excursion
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/ImportResult"
+        '422':
+          description: The file is not valid
+          content:
+            application/json:
+              examples:
+                validation_failed:
+                  value:
+                    error:
+                      code: validation_failed
+                      message: Dati non validi
+                    errors:
+                      readings.0.versions.1.content.values.ph:
+                      - deve essere minore o uguale a 14
+                  summary: A value that breaks the form it was written with
+              schema:
+                "$ref": "#/components/schemas/ValidationError"
+        '403':
+          description: The signed-in person is a student
+          content:
+            application/json:
+              examples:
+                forbidden:
+                  value:
+                    error:
+                      code: forbidden
+                      message: Non hai i permessi per questa operazione
+              schema:
+                "$ref": "#/components/schemas/Error"
+        '401':
+          description: Missing, invalid or expired access token
+          content:
+            application/json:
+              examples:
+                token_invalid:
+                  value:
+                    error:
+                      code: token_invalid
+                      message: Sessione non valida, effettua di nuovo l'accesso
+                  summary: No token, a forged token or a session that no longer exists
+                token_expired:
+                  value:
+                    error:
+                      code: token_expired
+                      message: Sessione scaduta
+                  summary: 'The access token has expired: call POST /api/v1/auth/refresh
+                    and retry'
+              schema:
+                "$ref": "#/components/schemas/Error"
+      requestBody:
+        content:
+          application/json:
+            schema:
+              "$ref": "#/components/schemas/ExcursionFile"
+        required: true
+  "/api/v1/excursions/{id}/duplicate":
+    parameters:
+    - name: id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    post:
+      summary: Duplicate an excursion
+      tags:
+      - Excursions
+      operationId: duplicateExcursion
+      description: 'Prepares another edition (RF-08): copies the description, the
+        area, the groups, the expected species and the current form of every discipline,
+        as revision 1. Readings are never copied; the members of the groups only with
+        `copy_members`. The copy is not public. Teachers and administrators only.'
+      security:
+      - bearer_auth: []
+      parameters:
+      - "$ref": "#/components/parameters/accept_language"
+      responses:
+        '201':
+          description: The copy
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/ExcursionEnvelope"
+        '422':
+          description: Invalid data
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/ValidationError"
+        '403':
+          description: The signed-in person is a student
+          content:
+            application/json:
+              examples:
+                forbidden:
+                  value:
+                    error:
+                      code: forbidden
+                      message: Non hai i permessi per questa operazione
+              schema:
+                "$ref": "#/components/schemas/Error"
+        '401':
+          description: Missing, invalid or expired access token
+          content:
+            application/json:
+              examples:
+                token_invalid:
+                  value:
+                    error:
+                      code: token_invalid
+                      message: Sessione non valida, effettua di nuovo l'accesso
+                  summary: No token, a forged token or a session that no longer exists
+                token_expired:
+                  value:
+                    error:
+                      code: token_expired
+                      message: Sessione scaduta
+                  summary: 'The access token has expired: call POST /api/v1/auth/refresh
+                    and retry'
+              schema:
+                "$ref": "#/components/schemas/Error"
+      requestBody:
+        content:
+          application/json:
+            schema:
+              "$ref": "#/components/schemas/DuplicateExcursionRequest"
+  "/api/v1/excursions/{excursion_id}/groups":
+    parameters:
+    - name: excursion_id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    post:
+      summary: Add a group
+      tags:
+      - Excursions
+      operationId: createGroup
+      description: Adds a group to an excursion (UC-19), optionally with its members.
+        The server generates the Bluetooth key of the group. Teachers and administrators
+        only.
+      security:
+      - bearer_auth: []
+      parameters:
+      - "$ref": "#/components/parameters/accept_language"
+      responses:
+        '201':
+          description: The new group
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/GroupEnvelope"
+        '422':
+          description: Invalid data
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/ValidationError"
+        '404':
+          description: No such excursion
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+        '403':
+          description: The signed-in person is a student
+          content:
+            application/json:
+              examples:
+                forbidden:
+                  value:
+                    error:
+                      code: forbidden
+                      message: Non hai i permessi per questa operazione
+              schema:
+                "$ref": "#/components/schemas/Error"
+        '401':
+          description: Missing, invalid or expired access token
+          content:
+            application/json:
+              examples:
+                token_invalid:
+                  value:
+                    error:
+                      code: token_invalid
+                      message: Sessione non valida, effettua di nuovo l'accesso
+                  summary: No token, a forged token or a session that no longer exists
+                token_expired:
+                  value:
+                    error:
+                      code: token_expired
+                      message: Sessione scaduta
+                  summary: 'The access token has expired: call POST /api/v1/auth/refresh
+                    and retry'
+              schema:
+                "$ref": "#/components/schemas/Error"
+      requestBody:
+        content:
+          application/json:
+            schema:
+              "$ref": "#/components/schemas/GroupRequest"
+        required: true
+  "/api/v1/groups/{id}":
+    parameters:
+    - name: id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    patch:
+      summary: Rename a group or change its members
+      tags:
+      - Excursions
+      operationId: updateGroup
+      description: "`member_ids` is the complete list: who is not in it leaves the
+        group, who is in another group of the same excursion is moved here. Without
+        `member_ids` the members stay as they are. The phones learn about it at their
+        next synchronisation. Teachers and administrators only."
+      security:
+      - bearer_auth: []
+      parameters:
+      - "$ref": "#/components/parameters/accept_language"
+      responses:
+        '200':
+          description: The updated group
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/GroupEnvelope"
+        '422':
+          description: Invalid data
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/ValidationError"
+        '403':
+          description: The signed-in person is a student
+          content:
+            application/json:
+              examples:
+                forbidden:
+                  value:
+                    error:
+                      code: forbidden
+                      message: Non hai i permessi per questa operazione
+              schema:
+                "$ref": "#/components/schemas/Error"
+        '401':
+          description: Missing, invalid or expired access token
+          content:
+            application/json:
+              examples:
+                token_invalid:
+                  value:
+                    error:
+                      code: token_invalid
+                      message: Sessione non valida, effettua di nuovo l'accesso
+                  summary: No token, a forged token or a session that no longer exists
+                token_expired:
+                  value:
+                    error:
+                      code: token_expired
+                      message: Sessione scaduta
+                  summary: 'The access token has expired: call POST /api/v1/auth/refresh
+                    and retry'
+              schema:
+                "$ref": "#/components/schemas/Error"
+      requestBody:
+        content:
+          application/json:
+            schema:
+              "$ref": "#/components/schemas/GroupRequest"
+        required: true
+    delete:
+      summary: Delete a group
+      tags:
+      - Excursions
+      operationId: deleteGroup
+      description: Deletes a group that has no readings. Teachers and administrators
+        only.
+      security:
+      - bearer_auth: []
+      parameters:
+      - "$ref": "#/components/parameters/accept_language"
+      responses:
+        '204':
+          description: Group deleted
+        '409':
+          description: The group has readings
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+        '403':
+          description: The signed-in person is a student
+          content:
+            application/json:
+              examples:
+                forbidden:
+                  value:
+                    error:
+                      code: forbidden
+                      message: Non hai i permessi per questa operazione
+              schema:
+                "$ref": "#/components/schemas/Error"
+        '401':
+          description: Missing, invalid or expired access token
+          content:
+            application/json:
+              examples:
+                token_invalid:
+                  value:
+                    error:
+                      code: token_invalid
+                      message: Sessione non valida, effettua di nuovo l'accesso
+                  summary: No token, a forged token or a session that no longer exists
+                token_expired:
+                  value:
+                    error:
+                      code: token_expired
+                      message: Sessione scaduta
+                  summary: 'The access token has expired: call POST /api/v1/auth/refresh
+                    and retry'
+              schema:
+                "$ref": "#/components/schemas/Error"
+  "/api/v1/groups/{group_id}/permissions":
+    parameters:
+    - name: group_id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    post:
+      summary: Give the same permissions to every member of a group
+      tags:
+      - Excursions
+      operationId: grantGroupPermissions
+      description: |
+        Adds the same permissions to every member of the group at once (UC-21, "Concedi a
+        tutto il gruppo"): the comparison with the previous years, every reading of some
+        excursions, single readings. Nothing is revoked: what a member already had stays,
+        and `PUT /users/{id}/permissions` still changes one person. The phones learn it at
+        their next synchronisation. Teachers and administrators only.
+      security:
+      - bearer_auth: []
+      parameters:
+      - "$ref": "#/components/parameters/accept_language"
+      responses:
+        '200':
+          description: The permissions of every member now
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/GroupPermissionsEnvelope"
+        '422':
+          description: Nothing to give, or an excursion or reading that does not exist
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/ValidationError"
+        '404':
+          description: No such group
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+        '403':
+          description: The signed-in person is a student
+          content:
+            application/json:
+              examples:
+                forbidden:
+                  value:
+                    error:
+                      code: forbidden
+                      message: Non hai i permessi per questa operazione
+              schema:
+                "$ref": "#/components/schemas/Error"
+        '401':
+          description: Missing, invalid or expired access token
+          content:
+            application/json:
+              examples:
+                token_invalid:
+                  value:
+                    error:
+                      code: token_invalid
+                      message: Sessione non valida, effettua di nuovo l'accesso
+                  summary: No token, a forged token or a session that no longer exists
+                token_expired:
+                  value:
+                    error:
+                      code: token_expired
+                      message: Sessione scaduta
+                  summary: 'The access token has expired: call POST /api/v1/auth/refresh
+                    and retry'
+              schema:
+                "$ref": "#/components/schemas/Error"
+      requestBody:
+        content:
+          application/json:
+            schema:
+              "$ref": "#/components/schemas/GroupPermissionsRequest"
+        required: true
+  "/api/v1/history/options":
+    get:
+      summary: What can be compared
+      tags:
+      - History
+      operationId: historyOptions
+      description: 'The water courses and sampling points that have readings, and
+        the numeric fields of their forms: the choices of the comparison screen (UC-18).
+        For teachers, administrators and the people a teacher gave the history permission
+        to (UC-21).'
+      security:
+      - bearer_auth: []
+      parameters:
+      - "$ref": "#/components/parameters/accept_language"
+      responses:
+        '200':
+          description: The choices
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/HistoryOptions"
+        '403':
+          description: No permission to consult the history
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+        '401':
+          description: Missing, invalid or expired access token
+          content:
+            application/json:
+              examples:
+                token_invalid:
+                  value:
+                    error:
+                      code: token_invalid
+                      message: Sessione non valida, effettua di nuovo l'accesso
+                  summary: No token, a forged token or a session that no longer exists
+                token_expired:
+                  value:
+                    error:
+                      code: token_expired
+                      message: Sessione scaduta
+                  summary: 'The access token has expired: call POST /api/v1/auth/refresh
+                    and retry'
+              schema:
+                "$ref": "#/components/schemas/Error"
+  "/api/v1/history/series":
+    get:
+      summary: The values of a field, year by year
+      tags:
+      - History
+      operationId: historySeries
+      description: |
+        The values of one numeric field along a water course or at a sampling point, grouped
+        by year with their count, minimum, maximum and mean (RF-11): what shows whether a
+        year was unusual. Give `water_course`, `sampling_point_id` or both.
+
+        Only the current version of each reading counts. A value under or over the detection
+        limit of the instrument comes with its `qualifier` (`lt`, `gt`) and is left out of
+        the statistics. `to_verify` marks the values outside the usual limits of their form.
+        Years without data are not listed.
+      security:
+      - bearer_auth: []
+      parameters:
+      - "$ref": "#/components/parameters/accept_language"
+      - name: field
+        in: query
+        required: true
+        schema:
+          type: string
+          example: conductivity
+        description: The key of a numeric field, from GET /api/v1/history/options
+      - name: discipline
+        in: query
+        required: false
+        schema:
+          type: string
+          default: hydrochemistry
+      - name: water_course
+        in: query
+        required: false
+        schema:
+          type: string
+          example: Rio Vallazza
+        description: The name of the water course, whatever the case
+      - name: sampling_point_id
+        in: query
+        required: false
+        schema:
+          type: string
+          format: uuid
+      responses:
+        '200':
+          description: The series
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/HistorySeries"
+        '422':
+          description: Missing or invalid parameter
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/ValidationError"
+        '403':
+          description: No permission to consult the history
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+        '401':
+          description: Missing, invalid or expired access token
+          content:
+            application/json:
+              examples:
+                token_invalid:
+                  value:
+                    error:
+                      code: token_invalid
+                      message: Sessione non valida, effettua di nuovo l'accesso
+                  summary: No token, a forged token or a session that no longer exists
+                token_expired:
+                  value:
+                    error:
+                      code: token_expired
+                      message: Sessione scaduta
+                  summary: 'The access token has expired: call POST /api/v1/auth/refresh
+                    and retry'
+              schema:
+                "$ref": "#/components/schemas/Error"
+  "/api/v1/me":
+    delete:
+      summary: Delete my account
+      tags:
+      - Account
+      operationId: deleteMe
+      description: 'Deletes the account and the personal data of the signed-in user
+        (RF-05, GDPR). Every session ends immediately and a last notice is emailed
+        (RF-04). This cannot be undone: ask the user to confirm in the app before
+        calling it.'
+      security:
+      - bearer_auth: []
+      parameters:
+      - "$ref": "#/components/parameters/accept_language"
+      responses:
+        '204':
+          description: Account deleted
+        '409':
+          description: The only administrator cannot delete their account
+          content:
+            application/json:
+              examples:
+                last_administrator:
+                  value:
+                    error:
+                      code: last_administrator
+                      message: 'Sei l''unico amministratore: assegna il ruolo a un''altra
+                        persona prima di eliminare il tuo account'
+              schema:
+                "$ref": "#/components/schemas/Error"
+        '401':
+          description: Missing, invalid or expired access token
+          content:
+            application/json:
+              examples:
+                token_invalid:
+                  value:
+                    error:
+                      code: token_invalid
+                      message: Sessione non valida, effettua di nuovo l'accesso
+                  summary: No token, a forged token or a session that no longer exists
+                token_expired:
+                  value:
+                    error:
+                      code: token_expired
+                      message: Sessione scaduta
+                  summary: 'The access token has expired: call POST /api/v1/auth/refresh
+                    and retry'
+              schema:
+                "$ref": "#/components/schemas/Error"
+    get:
+      summary: Show my account
+      tags:
+      - Account
+      operationId: getMe
+      description: Returns the signed-in user. Useful after a restart to check that
+        the stored session is still valid and to read the current role.
+      security:
+      - bearer_auth: []
+      responses:
+        '200':
+          description: The signed-in user
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/UserEnvelope"
+        '401':
+          description: Missing, invalid or expired access token
+          content:
+            application/json:
+              examples:
+                token_invalid:
+                  value:
+                    error:
+                      code: token_invalid
+                      message: Sessione non valida, effettua di nuovo l'accesso
+                  summary: No token, a forged token or a session that no longer exists
+                token_expired:
+                  value:
+                    error:
+                      code: token_expired
+                      message: Sessione scaduta
+                  summary: 'The access token has expired: call POST /api/v1/auth/refresh
+                    and retry'
+              schema:
+                "$ref": "#/components/schemas/Error"
+    patch:
+      summary: Update my profile
+      tags:
+      - Account
+      operationId: updateMe
+      description: 'Changes the name, the surname and the phone number (RF-06). Send
+        only the fields to change; an empty or null `phone` removes the number. Email,
+        password and role cannot be changed here and are ignored. After a change of
+        name, the readings written by the person show the new name: the phones receive
+        those versions again at their next synchronisation.'
+      security:
+      - bearer_auth: []
+      parameters:
+      - "$ref": "#/components/parameters/accept_language"
+      responses:
+        '200':
+          description: The updated user
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/UserEnvelope"
+        '422':
+          description: Invalid data
+          content:
+            application/json:
+              examples:
+                validation_failed:
+                  value:
+                    error:
+                      code: validation_failed
+                      message: Dati non validi
+                    errors:
+                      first_name:
+                      - non può essere lasciato in bianco
+                  summary: Blank first name
+              schema:
+                "$ref": "#/components/schemas/ValidationError"
+        '401':
+          description: Missing, invalid or expired access token
+          content:
+            application/json:
+              examples:
+                token_invalid:
+                  value:
+                    error:
+                      code: token_invalid
+                      message: Sessione non valida, effettua di nuovo l'accesso
+                  summary: No token, a forged token or a session that no longer exists
+                token_expired:
+                  value:
+                    error:
+                      code: token_expired
+                      message: Sessione scaduta
+                  summary: 'The access token has expired: call POST /api/v1/auth/refresh
+                    and retry'
+              schema:
+                "$ref": "#/components/schemas/Error"
+      requestBody:
+        content:
+          application/json:
+            schema:
+              "$ref": "#/components/schemas/UpdateProfileRequest"
+        required: true
+  "/api/v1/me/password":
+    patch:
+      summary: Change my password
+      tags:
+      - Account
+      operationId: changeMyPassword
+      description: Changes the password of the signed-in user, who must know the current
+        one. This device stays signed in, every other device is signed out, and a
+        notice is emailed (RF-04).
+      security:
+      - bearer_auth: []
+      parameters:
+      - "$ref": "#/components/parameters/accept_language"
+      responses:
+        '204':
+          description: Password changed
+        '422':
+          description: Wrong current password or a new password that is not acceptable
+          content:
+            application/json:
+              examples:
+                wrong_current_password:
+                  value:
+                    error:
+                      code: validation_failed
+                      message: Dati non validi
+                    errors:
+                      current_password:
+                      - non è corretta
+                  summary: The current password is wrong
+                password_too_short:
+                  value:
+                    error:
+                      code: validation_failed
+                      message: Dati non validi
+                    errors:
+                      password:
+                      - è troppo corta (minimo 8 caratteri)
+                  summary: The new password is too short
+              schema:
+                "$ref": "#/components/schemas/ValidationError"
+        '401':
+          description: Missing, invalid or expired access token
+          content:
+            application/json:
+              examples:
+                token_invalid:
+                  value:
+                    error:
+                      code: token_invalid
+                      message: Sessione non valida, effettua di nuovo l'accesso
+                  summary: No token, a forged token or a session that no longer exists
+                token_expired:
+                  value:
+                    error:
+                      code: token_expired
+                      message: Sessione scaduta
+                  summary: 'The access token has expired: call POST /api/v1/auth/refresh
+                    and retry'
+              schema:
+                "$ref": "#/components/schemas/Error"
+      requestBody:
+        content:
+          application/json:
+            schema:
+              "$ref": "#/components/schemas/ChangePasswordRequest"
+        required: true
+  "/api/v1/public/info":
+    get:
+      summary: What a visitor can read
+      tags:
+      - Public
+      operationId: publicInfo
+      description: 'What the app shows before signing in (RF-01, UC-01): what the
+        system is for, how to use it, and the excursions a teacher has marked as public,
+        with their presentation. No token is needed. Nothing about people, groups
+        or readings is public.'
+      security: []
+      parameters:
+      - "$ref": "#/components/parameters/accept_language"
+      responses:
+        '200':
+          description: The public pages and excursions
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/PublicInfo"
+  "/api/v1/readings/{id}":
+    parameters:
+    - name: id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    get:
+      summary: Show a reading with its history
+      tags:
+      - Readings
+      operationId: showReading
+      description: 'A reading with every version ever stored, oldest first (RF-20).
+        `current_version_id` is the version to show; while `conflict` is true, two
+        or more versions do not follow each other and the most recently edited one
+        is shown until a phone sends their merge (RF-24). For who may read the reading:
+        its group, the teachers, and the people a teacher opened it to.'
+      security:
+      - bearer_auth: []
+      parameters:
+      - "$ref": "#/components/parameters/accept_language"
+      responses:
+        '200':
+          description: The reading
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/ReadingEnvelope"
+        '404':
+          description: No such reading, or not one the caller may read
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+        '401':
+          description: Missing, invalid or expired access token
+          content:
+            application/json:
+              examples:
+                token_invalid:
+                  value:
+                    error:
+                      code: token_invalid
+                      message: Sessione non valida, effettua di nuovo l'accesso
+                  summary: No token, a forged token or a session that no longer exists
+                token_expired:
+                  value:
+                    error:
+                      code: token_expired
+                      message: Sessione scaduta
+                  summary: 'The access token has expired: call POST /api/v1/auth/refresh
+                    and retry'
+              schema:
+                "$ref": "#/components/schemas/Error"
+  "/api/v1/sampling_points":
+    get:
+      summary: List the sampling points
+      tags:
+      - Readings
+      operationId: listSamplingPoints
+      description: The places where measurements are repeated (UC-02c), so that a
+        phone can propose an existing point instead of creating another one. Points
+        are created by the first version that names them.
+      security:
+      - bearer_auth: []
+      parameters:
+      - "$ref": "#/components/parameters/accept_language"
+      responses:
+        '200':
+          description: The sampling points
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/SamplingPointList"
+        '401':
+          description: Missing, invalid or expired access token
+          content:
+            application/json:
+              examples:
+                token_invalid:
+                  value:
+                    error:
+                      code: token_invalid
+                      message: Sessione non valida, effettua di nuovo l'accesso
+                  summary: No token, a forged token or a session that no longer exists
+                token_expired:
+                  value:
+                    error:
+                      code: token_expired
+                      message: Sessione scaduta
+                  summary: 'The access token has expired: call POST /api/v1/auth/refresh
+                    and retry'
+              schema:
+                "$ref": "#/components/schemas/Error"
+  "/api/v1/sampling_points/{id}":
+    parameters:
+    - name: id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    patch:
+      summary: Correct a sampling point
+      tags:
+      - Readings
+      operationId: updateSamplingPoint
+      description: Changes the name, the water course or the position of a sampling
+        point. Teachers and administrators only.
+      security:
+      - bearer_auth: []
+      parameters:
+      - "$ref": "#/components/parameters/accept_language"
+      responses:
+        '200':
+          description: The updated point
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/SamplingPointEnvelope"
+        '422':
+          description: Invalid data
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/ValidationError"
+        '403':
+          description: The signed-in person is a student
+          content:
+            application/json:
+              examples:
+                forbidden:
+                  value:
+                    error:
+                      code: forbidden
+                      message: Non hai i permessi per questa operazione
+              schema:
+                "$ref": "#/components/schemas/Error"
+        '401':
+          description: Missing, invalid or expired access token
+          content:
+            application/json:
+              examples:
+                token_invalid:
+                  value:
+                    error:
+                      code: token_invalid
+                      message: Sessione non valida, effettua di nuovo l'accesso
+                  summary: No token, a forged token or a session that no longer exists
+                token_expired:
+                  value:
+                    error:
+                      code: token_expired
+                      message: Sessione scaduta
+                  summary: 'The access token has expired: call POST /api/v1/auth/refresh
+                    and retry'
+              schema:
+                "$ref": "#/components/schemas/Error"
+      requestBody:
+        content:
+          application/json:
+            schema:
+              "$ref": "#/components/schemas/SamplingPointRequest"
+        required: true
+  "/api/v1/species":
+    get:
+      summary: List the species of the catalogue
+      tags:
+      - Botanical catalogue
+      operationId: listSpecies
+      description: The whole catalogue in alphabetical order of scientific name (RF-10),
+        with the addresses of the pictures. The app downloads it while online and
+        consults it offline; an `If-None-Match` header with the `ETag` of the previous
+        answer gets `304` when nothing changed. For every signed-in person.
+      security:
+      - bearer_auth: []
+      parameters:
+      - "$ref": "#/components/parameters/accept_language"
+      - name: query
+        in: query
+        required: false
+        schema:
+          type: string
+        description: Only the species whose scientific or common name contains this
+          text
+      responses:
+        '200':
+          description: The species
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/SpeciesList"
+        '401':
+          description: Missing, invalid or expired access token
+          content:
+            application/json:
+              examples:
+                token_invalid:
+                  value:
+                    error:
+                      code: token_invalid
+                      message: Sessione non valida, effettua di nuovo l'accesso
+                  summary: No token, a forged token or a session that no longer exists
+                token_expired:
+                  value:
+                    error:
+                      code: token_expired
+                      message: Sessione scaduta
+                  summary: 'The access token has expired: call POST /api/v1/auth/refresh
+                    and retry'
+              schema:
+                "$ref": "#/components/schemas/Error"
+    post:
+      summary: Add a species
+      tags:
+      - Botanical catalogue
+      operationId: createSpecies
+      description: Adds a species to the catalogue. Teachers and administrators only.
+      security:
+      - bearer_auth: []
+      parameters:
+      - "$ref": "#/components/parameters/accept_language"
+      responses:
+        '201':
+          description: The new species
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/SpeciesEnvelope"
+        '422':
+          description: Invalid data
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/ValidationError"
+        '403':
+          description: The signed-in person is a student
+          content:
+            application/json:
+              examples:
+                forbidden:
+                  value:
+                    error:
+                      code: forbidden
+                      message: Non hai i permessi per questa operazione
+              schema:
+                "$ref": "#/components/schemas/Error"
+        '401':
+          description: Missing, invalid or expired access token
+          content:
+            application/json:
+              examples:
+                token_invalid:
+                  value:
+                    error:
+                      code: token_invalid
+                      message: Sessione non valida, effettua di nuovo l'accesso
+                  summary: No token, a forged token or a session that no longer exists
+                token_expired:
+                  value:
+                    error:
+                      code: token_expired
+                      message: Sessione scaduta
+                  summary: 'The access token has expired: call POST /api/v1/auth/refresh
+                    and retry'
+              schema:
+                "$ref": "#/components/schemas/Error"
+      requestBody:
+        content:
+          application/json:
+            schema:
+              "$ref": "#/components/schemas/SpeciesRequest"
+        required: true
+  "/api/v1/species/import":
+    post:
+      summary: Import a list of species
+      tags:
+      - Botanical catalogue
+      operationId: importSpecies
+      description: Loads up to 2000 species at once, for example the list prepared
+        by the botany teachers. A species already in the catalogue (same scientific
+        name) is updated, the others are added. One invalid row and nothing is written.
+        Teachers and administrators only.
+      security:
+      - bearer_auth: []
+      parameters:
+      - "$ref": "#/components/parameters/accept_language"
+      responses:
+        '200':
+          description: How many species were written
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/SpeciesImportResult"
+        '422':
+          description: Invalid list
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/ValidationError"
+        '403':
+          description: The signed-in person is a student
+          content:
+            application/json:
+              examples:
+                forbidden:
+                  value:
+                    error:
+                      code: forbidden
+                      message: Non hai i permessi per questa operazione
+              schema:
+                "$ref": "#/components/schemas/Error"
+        '401':
+          description: Missing, invalid or expired access token
+          content:
+            application/json:
+              examples:
+                token_invalid:
+                  value:
+                    error:
+                      code: token_invalid
+                      message: Sessione non valida, effettua di nuovo l'accesso
+                  summary: No token, a forged token or a session that no longer exists
+                token_expired:
+                  value:
+                    error:
+                      code: token_expired
+                      message: Sessione scaduta
+                  summary: 'The access token has expired: call POST /api/v1/auth/refresh
+                    and retry'
+              schema:
+                "$ref": "#/components/schemas/Error"
+      requestBody:
+        content:
+          application/json:
+            schema:
+              "$ref": "#/components/schemas/SpeciesImportRequest"
+        required: true
+  "/api/v1/species/{id}":
+    parameters:
+    - name: id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    get:
+      summary: Show a species
+      tags:
+      - Botanical catalogue
+      operationId: showSpecies
+      description: One species of the catalogue. For every signed-in person.
+      security:
+      - bearer_auth: []
+      parameters:
+      - "$ref": "#/components/parameters/accept_language"
+      responses:
+        '200':
+          description: The species
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/SpeciesEnvelope"
+        '404':
+          description: No such species
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+        '401':
+          description: Missing, invalid or expired access token
+          content:
+            application/json:
+              examples:
+                token_invalid:
+                  value:
+                    error:
+                      code: token_invalid
+                      message: Sessione non valida, effettua di nuovo l'accesso
+                  summary: No token, a forged token or a session that no longer exists
+                token_expired:
+                  value:
+                    error:
+                      code: token_expired
+                      message: Sessione scaduta
+                  summary: 'The access token has expired: call POST /api/v1/auth/refresh
+                    and retry'
+              schema:
+                "$ref": "#/components/schemas/Error"
+    patch:
+      summary: Update a species
+      tags:
+      - Botanical catalogue
+      operationId: updateSpecies
+      description: Changes the fields sent and leaves the others. Teachers and administrators
+        only.
+      security:
+      - bearer_auth: []
+      parameters:
+      - "$ref": "#/components/parameters/accept_language"
+      responses:
+        '200':
+          description: The updated species
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/SpeciesEnvelope"
+        '422':
+          description: Invalid data
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/ValidationError"
+        '403':
+          description: The signed-in person is a student
+          content:
+            application/json:
+              examples:
+                forbidden:
+                  value:
+                    error:
+                      code: forbidden
+                      message: Non hai i permessi per questa operazione
+              schema:
+                "$ref": "#/components/schemas/Error"
+        '401':
+          description: Missing, invalid or expired access token
+          content:
+            application/json:
+              examples:
+                token_invalid:
+                  value:
+                    error:
+                      code: token_invalid
+                      message: Sessione non valida, effettua di nuovo l'accesso
+                  summary: No token, a forged token or a session that no longer exists
+                token_expired:
+                  value:
+                    error:
+                      code: token_expired
+                      message: Sessione scaduta
+                  summary: 'The access token has expired: call POST /api/v1/auth/refresh
+                    and retry'
+              schema:
+                "$ref": "#/components/schemas/Error"
+      requestBody:
+        content:
+          application/json:
+            schema:
+              "$ref": "#/components/schemas/SpeciesRequest"
+        required: true
+    delete:
+      summary: Remove a species
+      tags:
+      - Botanical catalogue
+      operationId: deleteSpecies
+      description: Removes a species, its pictures and its place among the expected
+        species of the excursions. The readings that named it keep its name. Teachers
+        and administrators only.
+      security:
+      - bearer_auth: []
+      parameters:
+      - "$ref": "#/components/parameters/accept_language"
+      responses:
+        '204':
+          description: Removed
+        '403':
+          description: The signed-in person is a student
+          content:
+            application/json:
+              examples:
+                forbidden:
+                  value:
+                    error:
+                      code: forbidden
+                      message: Non hai i permessi per questa operazione
+              schema:
+                "$ref": "#/components/schemas/Error"
+        '401':
+          description: Missing, invalid or expired access token
+          content:
+            application/json:
+              examples:
+                token_invalid:
+                  value:
+                    error:
+                      code: token_invalid
+                      message: Sessione non valida, effettua di nuovo l'accesso
+                  summary: No token, a forged token or a session that no longer exists
+                token_expired:
+                  value:
+                    error:
+                      code: token_expired
+                      message: Sessione scaduta
+                  summary: 'The access token has expired: call POST /api/v1/auth/refresh
+                    and retry'
+              schema:
+                "$ref": "#/components/schemas/Error"
+  "/api/v1/species/{id}/images":
+    parameters:
+    - name: id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    post:
+      summary: Add a picture to a species
+      tags:
+      - Botanical catalogue
+      operationId: addSpeciesImage
+      description: Adds a picture (JPEG, PNG or WebP, at most 5 MB, at most 8 per
+        species). The picture is recognised from its content. Teachers and administrators
+        only.
+      security:
+      - bearer_auth: []
+      parameters:
+      - "$ref": "#/components/parameters/accept_language"
+      responses:
+        '201':
+          description: The species with its pictures
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/SpeciesEnvelope"
+        '422':
+          description: Invalid picture
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/ValidationError"
+        '403':
+          description: The signed-in person is a student
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+        '401':
+          description: Missing, invalid or expired access token
+          content:
+            application/json:
+              examples:
+                token_invalid:
+                  value:
+                    error:
+                      code: token_invalid
+                      message: Sessione non valida, effettua di nuovo l'accesso
+                  summary: No token, a forged token or a session that no longer exists
+                token_expired:
+                  value:
+                    error:
+                      code: token_expired
+                      message: Sessione scaduta
+                  summary: 'The access token has expired: call POST /api/v1/auth/refresh
+                    and retry'
+              schema:
+                "$ref": "#/components/schemas/Error"
+      requestBody:
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required:
+              - file
+              properties:
+                file:
+                  type: string
+                  format: binary
+        required: true
+  "/api/v1/species/{species_id}/images/{id}":
+    parameters:
+    - name: species_id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    - name: id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    get:
+      summary: Download a picture of a species
+      tags:
+      - Botanical catalogue
+      operationId: downloadSpeciesImage
+      description: 'The bytes of a picture. Like every call it needs the access token:
+        the addresses in `image_urls` do not work in a plain image tag without it.
+        For every signed-in person.'
+      security:
+      - bearer_auth: []
+      parameters:
+      - "$ref": "#/components/parameters/accept_language"
+      responses:
+        '200':
+          description: The picture
+          content:
+            image/png:
+              schema:
+                type: string
+                format: binary
+            image/jpeg:
+              schema:
+                type: string
+                format: binary
+            image/webp:
+              schema:
+                type: string
+                format: binary
+            application/json:
+              schema:
+                type: string
+                format: binary
+        '404':
+          description: No such picture for this species
+          content:
+            image/png:
+              schema:
+                "$ref": "#/components/schemas/Error"
+            image/jpeg:
+              schema:
+                "$ref": "#/components/schemas/Error"
+            image/webp:
+              schema:
+                "$ref": "#/components/schemas/Error"
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+        '401':
+          description: Missing, invalid or expired access token
+          content:
+            application/json:
+              examples:
+                token_invalid:
+                  value:
+                    error:
+                      code: token_invalid
+                      message: Sessione non valida, effettua di nuovo l'accesso
+                  summary: No token, a forged token or a session that no longer exists
+                token_expired:
+                  value:
+                    error:
+                      code: token_expired
+                      message: Sessione scaduta
+                  summary: 'The access token has expired: call POST /api/v1/auth/refresh
+                    and retry'
+              schema:
+                "$ref": "#/components/schemas/Error"
+            image/png:
+              schema:
+                "$ref": "#/components/schemas/Error"
+            image/jpeg:
+              schema:
+                "$ref": "#/components/schemas/Error"
+            image/webp:
+              schema:
+                "$ref": "#/components/schemas/Error"
+    delete:
+      summary: Remove a picture of a species
+      tags:
+      - Botanical catalogue
+      operationId: deleteSpeciesImage
+      description: Removes the picture and its file. Teachers and administrators only.
+      security:
+      - bearer_auth: []
+      parameters:
+      - "$ref": "#/components/parameters/accept_language"
+      responses:
+        '204':
+          description: Removed
+        '403':
+          description: The signed-in person is a student
+          content:
+            application/json:
+              examples:
+                forbidden:
+                  value:
+                    error:
+                      code: forbidden
+                      message: Non hai i permessi per questa operazione
+              schema:
+                "$ref": "#/components/schemas/Error"
+        '401':
+          description: Missing, invalid or expired access token
+          content:
+            application/json:
+              examples:
+                token_invalid:
+                  value:
+                    error:
+                      code: token_invalid
+                      message: Sessione non valida, effettua di nuovo l'accesso
+                  summary: No token, a forged token or a session that no longer exists
+                token_expired:
+                  value:
+                    error:
+                      code: token_expired
+                      message: Sessione scaduta
+                  summary: 'The access token has expired: call POST /api/v1/auth/refresh
+                    and retry'
+              schema:
+                "$ref": "#/components/schemas/Error"
+  "/api/v1/sync/push":
+    post:
+      summary: Send versions to the server
+      tags:
+      - Synchronisation
+      operationId: syncPush
+      description: |
+        Sends the versions a phone has in its queue (UC-10), its own and those received from
+        group mates over Bluetooth (UC-13). At most 200 per call.
+
+        The answer has one result per version, in the order sent:
+
+        - `stored`: the version is now on the server.
+        - `duplicate`: it was already there. Nothing changed, so repeating a call whose answer
+          was lost is harmless.
+        - `rejected`: it was refused and changed nothing. `code` says why; the other versions
+          of the call are not affected.
+
+        Remove from the queue what is `stored` or `duplicate`. A rejected version will be
+        rejected again as it is: show it to the user.
+
+        | Rejection code | Meaning |
+        |---|---|
+        | `validation_failed` | The envelope or the content is not valid. `errors` has the messages, with keys such as `content.values.ph`. |
+        | `not_in_group` | The caller may not write in the group of the reading. |
+        | `author_not_in_group` | The version is in the name of somebody who is not in that group. |
+        | `group_not_found` | The group of a new reading does not exist in that excursion. |
+        | `configuration_not_found` | `configuration_id` is not a form of that excursion and discipline. |
+        | `reading_mismatch` | The version describes an existing reading with another group, excursion or discipline. |
+        | `invalid_clock` | `vector_clock` is not a clock, or does not count `device_id`. |
+        | `too_large` | The content is larger than 256 kB. |
+
+        Students write in their own group. Teachers and administrators write in every group.
+        The server never merges: concurrent versions leave the reading in conflict until a
+        phone sends a version that names both as parents.
+      security:
+      - bearer_auth: []
+      parameters:
+      - "$ref": "#/components/parameters/accept_language"
+      responses:
+        '200':
+          description: One result per version
+          content:
+            application/json:
+              examples:
+                mixed:
+                  value:
+                    results:
+                    - id: '01942f6e-7b1c-7d4e-9a3b-5c2d8e1f0a67'
+                      status: stored
+                    - id: '01942f6e-8c2d-7e5f-8b4c-6d3e9f2a1b78'
+                      status: rejected
+                      code: validation_failed
+                      message: Dati non validi
+                      errors:
+                        content.values.ph:
+                        - deve essere minore o uguale a 14
+                    - id: '01942f6e-9d3e-7f6a-9c5d-7e4f0a3b2c89'
+                      status: duplicate
+                  summary: A stored version, a rejected one and one that was already
+                    there
+              schema:
+                "$ref": "#/components/schemas/PushResponse"
+        '400':
+          description: The body has no list of versions
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+        '422':
+          description: More than 200 versions in one call
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/ValidationError"
+        '401':
+          description: Missing, invalid or expired access token
+          content:
+            application/json:
+              examples:
+                token_invalid:
+                  value:
+                    error:
+                      code: token_invalid
+                      message: Sessione non valida, effettua di nuovo l'accesso
+                  summary: No token, a forged token or a session that no longer exists
+                token_expired:
+                  value:
+                    error:
+                      code: token_expired
+                      message: Sessione scaduta
+                  summary: 'The access token has expired: call POST /api/v1/auth/refresh
+                    and retry'
+              schema:
+                "$ref": "#/components/schemas/Error"
+      requestBody:
+        content:
+          application/json:
+            schema:
+              "$ref": "#/components/schemas/PushRequest"
+        required: true
+  "/api/v1/sync/pull":
+    get:
+      summary: Download the new versions
+      tags:
+      - Synchronisation
+      operationId: syncPull
+      description: |
+        The versions stored since the last download (UC-10), of the readings the caller may
+        read: those of their group, plus what a teacher has opened to them. Teachers and
+        administrators receive everything. Versions come in the order the server stored them.
+
+        Call it without `cursor` the first time, then with the `next_cursor` of the previous
+        answer; while `has_more` is true call again at once. Versions the phone already has
+        (its own, just pushed) come back too: recognise them by `id`.
+
+        When `reset` is true, what the caller may read has changed (another group, a
+        permission given or revoked): the answer starts again from the beginning and the
+        phone must drop the downloaded readings that do not come back.
+
+        Versions are also sent again when the name of an author must change, as after an
+        account deletion (`author_id` becomes null).
+      security:
+      - bearer_auth: []
+      parameters:
+      - "$ref": "#/components/parameters/accept_language"
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          type: string
+        description: The `next_cursor` of the previous answer. Omit it for the first
+          download.
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 500
+          default: 200
+        description: Versions per answer
+      - name: excursion_id
+        in: query
+        required: false
+        schema:
+          type: string
+          format: uuid
+        description: Only the readings of this excursion. Each excursion has then
+          its own cursor.
+      responses:
+        '200':
+          description: A page of versions
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/PullResponse"
+        '422':
+          description: Invalid parameter
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/ValidationError"
+        '401':
+          description: Missing, invalid or expired access token
+          content:
+            application/json:
+              examples:
+                token_invalid:
+                  value:
+                    error:
+                      code: token_invalid
+                      message: Sessione non valida, effettua di nuovo l'accesso
+                  summary: No token, a forged token or a session that no longer exists
+                token_expired:
+                  value:
+                    error:
+                      code: token_expired
+                      message: Sessione scaduta
+                  summary: 'The access token has expired: call POST /api/v1/auth/refresh
+                    and retry'
+              schema:
+                "$ref": "#/components/schemas/Error"
+  "/api/v1/users":
+    get:
+      summary: List the accounts
+      tags:
+      - Users
+      operationId: listUsers
+      description: The accounts in alphabetical order (surname, then name), in pages.
+        Teachers and administrators only.
+      security:
+      - bearer_auth: []
+      parameters:
+      - "$ref": "#/components/parameters/accept_language"
+      - "$ref": "#/components/parameters/page"
+      - "$ref": "#/components/parameters/per_page"
+      - name: query
+        in: query
+        required: false
+        schema:
+          type: string
+        description: Only the accounts whose name, surname or email contains this
+          text
+      - name: role
+        in: query
+        required: false
+        schema:
+          type: string
+          enum:
+          - student
+          - teacher
+          - admin
+      - name: active
+        in: query
+        required: false
+        schema:
+          type: boolean
+        description: true for the active accounts only, false for the deactivated
+          ones only
+      responses:
+        '200':
+          description: A page of accounts
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/UserPage"
+        '403':
+          description: The signed-in person is a student
+          content:
+            application/json:
+              examples:
+                forbidden:
+                  value:
+                    error:
+                      code: forbidden
+                      message: Non hai i permessi per questa operazione
+              schema:
+                "$ref": "#/components/schemas/Error"
+        '401':
+          description: Missing, invalid or expired access token
+          content:
+            application/json:
+              examples:
+                token_invalid:
+                  value:
+                    error:
+                      code: token_invalid
+                      message: Sessione non valida, effettua di nuovo l'accesso
+                  summary: No token, a forged token or a session that no longer exists
+                token_expired:
+                  value:
+                    error:
+                      code: token_expired
+                      message: Sessione scaduta
+                  summary: 'The access token has expired: call POST /api/v1/auth/refresh
+                    and retry'
+              schema:
+                "$ref": "#/components/schemas/Error"
+    post:
+      summary: Create an account
+      tags:
+      - Users
+      operationId: createUser
+      description: |
+        Creates an account for somebody else (UC-20) and tells them by email (RF-04). No
+        password is sent or chosen here: the owner chooses theirs with "forgot password",
+        as the email explains.
+
+        A teacher creates student accounts; a teacher the administrator has delegated may
+        also create teachers; an administrator creates accounts with any role. Asking for a
+        role one may not give answers `403`.
+      security:
+      - bearer_auth: []
+      parameters:
+      - "$ref": "#/components/parameters/accept_language"
+      responses:
+        '201':
+          description: The new account
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/ManagedUserEnvelope"
+        '403':
+          description: The caller may not create an account with that role
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+        '422':
+          description: Invalid data
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/ValidationError"
+        '401':
+          description: Missing, invalid or expired access token
+          content:
+            application/json:
+              examples:
+                token_invalid:
+                  value:
+                    error:
+                      code: token_invalid
+                      message: Sessione non valida, effettua di nuovo l'accesso
+                  summary: No token, a forged token or a session that no longer exists
+                token_expired:
+                  value:
+                    error:
+                      code: token_expired
+                      message: Sessione scaduta
+                  summary: 'The access token has expired: call POST /api/v1/auth/refresh
+                    and retry'
+              schema:
+                "$ref": "#/components/schemas/Error"
+      requestBody:
+        content:
+          application/json:
+            schema:
+              "$ref": "#/components/schemas/CreateUserRequest"
+        required: true
+  "/api/v1/users/{id}":
+    parameters:
+    - name: id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    get:
+      summary: Show an account
+      tags:
+      - Users
+      operationId: showUser
+      description: One account. Teachers and administrators only.
+      security:
+      - bearer_auth: []
+      parameters:
+      - "$ref": "#/components/parameters/accept_language"
+      responses:
+        '200':
+          description: The account
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/ManagedUserEnvelope"
+        '404':
+          description: No such account
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+        '403':
+          description: The signed-in person is a student
+          content:
+            application/json:
+              examples:
+                forbidden:
+                  value:
+                    error:
+                      code: forbidden
+                      message: Non hai i permessi per questa operazione
+              schema:
+                "$ref": "#/components/schemas/Error"
+        '401':
+          description: Missing, invalid or expired access token
+          content:
+            application/json:
+              examples:
+                token_invalid:
+                  value:
+                    error:
+                      code: token_invalid
+                      message: Sessione non valida, effettua di nuovo l'accesso
+                  summary: No token, a forged token or a session that no longer exists
+                token_expired:
+                  value:
+                    error:
+                      code: token_expired
+                      message: Sessione scaduta
+                  summary: 'The access token has expired: call POST /api/v1/auth/refresh
+                    and retry'
+              schema:
+                "$ref": "#/components/schemas/Error"
+    patch:
+      summary: Change an account
+      tags:
+      - Users
+      operationId: updateUser
+      description: |
+        Changes what is sent and leaves the rest (UC-20). Each kind of change has its rule;
+        one change the caller may not make and nothing is changed (`403`).
+
+        | Change | Who may make it |
+        |---|---|
+        | Name, surname, email, phone | Administrators for everybody; teachers for students |
+        | `active` | The same people, never on their own account |
+        | `role` | Administrators, never on their own account; a delegated teacher only from student to teacher |
+        | `can_assign_teacher_role` | Administrators, for teachers |
+
+        `"active": false` deactivates the account: it is signed out everywhere at once and
+        cannot sign in until it is reactivated. Its readings stay as they are. Accounts are
+        never deleted by others: only their owner can delete one (DELETE /api/v1/me).
+      security:
+      - bearer_auth: []
+      parameters:
+      - "$ref": "#/components/parameters/accept_language"
+      responses:
+        '200':
+          description: The changed account
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/ManagedUserEnvelope"
+        '403':
+          description: The signed-in person is a student
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+              examples:
+                forbidden:
+                  value:
+                    error:
+                      code: forbidden
+                      message: Non hai i permessi per questa operazione
+        '422':
+          description: Invalid data
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/ValidationError"
+        '401':
+          description: Missing, invalid or expired access token
+          content:
+            application/json:
+              examples:
+                token_invalid:
+                  value:
+                    error:
+                      code: token_invalid
+                      message: Sessione non valida, effettua di nuovo l'accesso
+                  summary: No token, a forged token or a session that no longer exists
+                token_expired:
+                  value:
+                    error:
+                      code: token_expired
+                      message: Sessione scaduta
+                  summary: 'The access token has expired: call POST /api/v1/auth/refresh
+                    and retry'
+              schema:
+                "$ref": "#/components/schemas/Error"
+      requestBody:
+        content:
+          application/json:
+            schema:
+              "$ref": "#/components/schemas/UpdateUserRequest"
+        required: true
+  "/api/v1/users/{user_id}/permissions":
+    parameters:
+    - name: user_id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    get:
+      summary: Show what a person may consult
+      tags:
+      - Users
+      operationId: showUserPermissions
+      description: What a teacher has opened to this person beyond their own group
+        (UC-21). Teachers and administrators only.
+      security:
+      - bearer_auth: []
+      parameters:
+      - "$ref": "#/components/parameters/accept_language"
+      responses:
+        '200':
+          description: The permissions
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/UserPermissionsEnvelope"
+        '403':
+          description: The signed-in person is a student
+          content:
+            application/json:
+              examples:
+                forbidden:
+                  value:
+                    error:
+                      code: forbidden
+                      message: Non hai i permessi per questa operazione
+              schema:
+                "$ref": "#/components/schemas/Error"
+        '401':
+          description: Missing, invalid or expired access token
+          content:
+            application/json:
+              examples:
+                token_invalid:
+                  value:
+                    error:
+                      code: token_invalid
+                      message: Sessione non valida, effettua di nuovo l'accesso
+                  summary: No token, a forged token or a session that no longer exists
+                token_expired:
+                  value:
+                    error:
+                      code: token_expired
+                      message: Sessione scaduta
+                  summary: 'The access token has expired: call POST /api/v1/auth/refresh
+                    and retry'
+              schema:
+                "$ref": "#/components/schemas/Error"
+    put:
+      summary: Set what a person may consult
+      tags:
+      - Users
+      operationId: setUserPermissions
+      description: |
+        Replaces what the person may consult beyond their own group (UC-21, RF-08):
+
+        - `history_access`: the comparison with the previous years;
+        - `excursion_ids`: every reading of those excursions, whatever the group;
+        - `reading_ids`: those single readings.
+
+        What is not listed is revoked. The change counts from the next request of that
+        person; their phone learns it at the next synchronisation, when the pull answers
+        `reset: true` and the readings no longer allowed are dropped (TC-15). Permissions
+        only let people read: nobody gains the right to write in another group.
+        Teachers and administrators only.
+      security:
+      - bearer_auth: []
+      parameters:
+      - "$ref": "#/components/parameters/accept_language"
+      responses:
+        '200':
+          description: The permissions now in force
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/UserPermissionsEnvelope"
+        '422':
+          description: An excursion or a reading does not exist
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/ValidationError"
+        '404':
+          description: No such account
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+        '403':
+          description: The signed-in person is a student
+          content:
+            application/json:
+              examples:
+                forbidden:
+                  value:
+                    error:
+                      code: forbidden
+                      message: Non hai i permessi per questa operazione
+              schema:
+                "$ref": "#/components/schemas/Error"
+        '401':
+          description: Missing, invalid or expired access token
+          content:
+            application/json:
+              examples:
+                token_invalid:
+                  value:
+                    error:
+                      code: token_invalid
+                      message: Sessione non valida, effettua di nuovo l'accesso
+                  summary: No token, a forged token or a session that no longer exists
+                token_expired:
+                  value:
+                    error:
+                      code: token_expired
+                      message: Sessione scaduta
+                  summary: 'The access token has expired: call POST /api/v1/auth/refresh
+                    and retry'
+              schema:
+                "$ref": "#/components/schemas/Error"
+      requestBody:
+        content:
+          application/json:
+            schema:
+              "$ref": "#/components/schemas/UserPermissionsRequest"
+        required: true
+  "/up":
+    get:
+      summary: Liveness probe
+      tags:
+      - Health
+      operationId: liveness
+      description: 'Answers 200 as soon as the web process is running. It checks no
+        dependency: use it to decide whether to restart the process.'
+      security: []
+      responses:
+        '200':
+          description: The web process is running
+  "/health":
+    get:
+      summary: Readiness probe
+      tags:
+      - Health
+      operationId: readiness
+      description: 'Checks what the application needs to serve requests: the database,
+        the migrations, a background job worker and the folder for uploaded files.
+        The body only says which checks passed; the reason of a failure is in the
+        server log.'
+      security: []
+      responses:
+        '200':
+          description: Ready
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Health"
+        '503':
+          description: 'Not ready: at least one check failed'
+          content:
+            application/json:
+              examples:
+                job_worker_down:
+                  value:
+                    status: unavailable
+                    checks:
+                      database: ok
+                      migrations: ok
+                      job_worker: failed
+                      storage: ok
+                  summary: No background job worker is running
+              schema:
+                "$ref": "#/components/schemas/Health"
+  "/":
+    get:
+      summary: Welcome
+      tags:
+      - Health
+      operationId: welcome
+      description: 'What a browser sees at the address of the server: the name of
+        the service and links to the API, the public information, the health check
+        and the documentation. Needs no account.'
+      parameters:
+      - "$ref": "#/components/parameters/accept_language"
+      security: []
+      responses:
+        '200':
+          description: The welcome answer
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Welcome"
+components:
+  securitySchemes:
+    bearer_auth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: The `access_token` returned by login, registration or refresh.
+  parameters:
+    accept_language:
+      name: Accept-Language
+      in: header
+      required: false
+      description: 'Language of the messages: `it` (default) or `en`.'
+      schema:
+        type: string
+        example: it
+    page:
+      name: page
+      in: query
+      required: false
+      schema:
+        type: integer
+        minimum: 1
+        default: 1
+    per_page:
+      name: per_page
+      in: query
+      required: false
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 200
+        default: 50
+  schemas:
+    ErrorDetail:
+      type: object
+      additionalProperties: false
+      required:
+      - code
+      - message
+      properties:
+        code:
+          type: string
+          description: Stable identifier of the error
+          enum:
+          - bad_request
+          - invalid_credentials
+          - token_invalid
+          - token_expired
+          - forbidden
+          - account_deactivated
+          - not_found
+          - method_not_allowed
+          - not_acceptable
+          - has_readings
+          - last_administrator
+          - payload_too_large
+          - validation_failed
+          - reset_code_invalid
+          - rate_limited
+          - login_blocked
+          - internal_error
+          - service_unavailable
+        message:
+          type: string
+          description: Sentence for people, in the request language
+      example:
+        code: not_found
+        message: Risorsa non trovata
+    Error:
+      type: object
+      additionalProperties: false
+      required:
+      - error
+      properties:
+        error:
+          "$ref": "#/components/schemas/ErrorDetail"
+      example:
+        error:
+          code: not_found
+          message: Risorsa non trovata
+    ValidationError:
+      type: object
+      additionalProperties: false
+      required:
+      - error
+      - errors
+      properties:
+        error:
+          "$ref": "#/components/schemas/ErrorDetail"
+        errors:
+          type: object
+          description: Messages per request field. Nested values use a dotted path,
+            such as `fields.2.max`.
+          additionalProperties:
+            type: array
+            items:
+              type: string
+      example:
+        error:
+          code: validation_failed
+          message: Dati non validi
+        errors:
+          email:
+          - è già registrata
+          password:
+          - è troppo corta (minimo 8 caratteri)
+    Permissions:
+      type: object
+      additionalProperties: false
+      required:
+      - history_access
+      - manage_excursions
+      - manage_users
+      - assign_teacher_role
+      - assign_any_role
+      properties:
+        history_access:
+          type: boolean
+          description: May open the comparison with the previous years
+        manage_excursions:
+          type: boolean
+          description: May create and change excursions, groups, forms and the catalogue
+        manage_users:
+          type: boolean
+          description: May open the user management
+        assign_teacher_role:
+          type: boolean
+          description: May give the teacher role
+        assign_any_role:
+          type: boolean
+          description: May give any role (administrators)
+      description: What the signed-in person may do. The app uses it to show or hide
+        its sections, also offline; the server checks every request again.
+    User:
+      type: object
+      additionalProperties: false
+      required:
+      - id
+      - first_name
+      - last_name
+      - email
+      - role
+      - phone
+      - permissions
+      properties:
+        id:
+          type: string
+          format: uuid
+          example: '01942f6e-7b1c-7d4e-9a3b-5c2d8e1f0a67'
+        first_name:
+          type: string
+          example: Giulia
+        last_name:
+          type: string
+          example: Bianchi
+        email:
+          type: string
+          format: email
+          example: giulia.bianchi@example.com
+        role:
+          type: string
+          enum:
+          - student
+          - teacher
+          - admin
+          description: studente, docente or amministratore
+        phone:
+          type: string
+          example: "+39 041 234 8111"
+          description: Contact number, optional (RF-06)
+          nullable: true
+        permissions:
+          "$ref": "#/components/schemas/Permissions"
+    UserEnvelope:
+      type: object
+      additionalProperties: false
+      required:
+      - user
+      properties:
+        user:
+          "$ref": "#/components/schemas/User"
+    AuthSession:
+      type: object
+      additionalProperties: false
+      required:
+      - access_token
+      - token_type
+      - expires_in
+      - refresh_token
+      - user
+      properties:
+        access_token:
+          type: string
+          description: JWT for the Authorization header
+          example: eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIwMTk0MmY2ZSJ9.c2lnbmF0dXJl
+        token_type:
+          type: string
+          enum:
+          - Bearer
+        expires_in:
+          type: integer
+          description: Lifetime of the access token, in seconds
+          example: 3600
+        refresh_token:
+          type: string
+          description: Opaque token for POST /api/v1/auth/refresh. Keep it in secure
+            storage.
+          example: b0d4Zk1uX2V4YW1wbGVfcmVmcmVzaF90b2tlbl92YWx1ZQ
+        user:
+          "$ref": "#/components/schemas/User"
+    RegisterRequest:
+      type: object
+      required:
+      - first_name
+      - last_name
+      - email
+      - password
+      properties:
+        first_name:
+          type: string
+          maxLength: 100
+        last_name:
+          type: string
+          maxLength: 100
+        email:
+          type: string
+          format: email
+          maxLength: 254
+          description: Case is ignored
+        password:
+          type: string
+          minLength: 8
+          maxLength: 72
+        device_id:
+          type: string
+          description: Identifier of this app installation. One session is kept per
+            device.
+        device_name:
+          type: string
+          description: Name shown for the device, e.g. "Pixel 8"
+      example:
+        first_name: Giulia
+        last_name: Bianchi
+        email: giulia.bianchi@example.com
+        password: una-password-sicura
+        device_id: 3f0c9a52-installation
+        device_name: Pixel 8
+    LoginRequest:
+      type: object
+      required:
+      - email
+      - password
+      properties:
+        email:
+          type: string
+          format: email
+        password:
+          type: string
+        device_id:
+          type: string
+          description: Identifier of this app installation. Logging in again from
+            the same device replaces its session.
+        device_name:
+          type: string
+      example:
+        email: giulia.bianchi@example.com
+        password: una-password-sicura
+        device_id: 3f0c9a52-installation
+        device_name: Pixel 8
+    RefreshRequest:
+      type: object
+      required:
+      - refresh_token
+      properties:
+        refresh_token:
+          type: string
+      example:
+        refresh_token: b0d4Zk1uX2V4YW1wbGVfcmVmcmVzaF90b2tlbl92YWx1ZQ
+    ForgotPasswordRequest:
+      type: object
+      required:
+      - email
+      properties:
+        email:
+          type: string
+          format: email
+      example:
+        email: giulia.bianchi@example.com
+    ResetPasswordRequest:
+      type: object
+      required:
+      - email
+      - code
+      - password
+      properties:
+        email:
+          type: string
+          format: email
+        code:
+          type: string
+          description: The six-digit code received by email
+          example: '482913'
+        password:
+          type: string
+          minLength: 8
+          maxLength: 72
+          description: The new password
+      example:
+        email: giulia.bianchi@example.com
+        code: '482913'
+        password: una-nuova-password
+    UpdateProfileRequest:
+      type: object
+      properties:
+        first_name:
+          type: string
+          maxLength: 100
+        last_name:
+          type: string
+          maxLength: 100
+        phone:
+          type: string
+          maxLength: 30
+          description: Digits, spaces and + - ( ) . An empty value removes it.
+          nullable: true
+      example:
+        first_name: Giulia
+        last_name: Bianchi Rossi
+        phone: "+39 041 234 8111"
+    ChangePasswordRequest:
+      type: object
+      required:
+      - current_password
+      - password
+      properties:
+        current_password:
+          type: string
+        password:
+          type: string
+          minLength: 8
+          maxLength: 72
+          description: The new password
+      example:
+        current_password: una-password-sicura
+        password: una-nuova-password
+    ManagedUser:
+      type: object
+      additionalProperties: false
+      required:
+      - id
+      - first_name
+      - last_name
+      - email
+      - role
+      - phone
+      - active
+      - can_assign_teacher_role
+      - created_at
+      properties:
+        id:
+          type: string
+          format: uuid
+          example: '01942f6e-7b1c-7d4e-9a3b-5c2d8e1f0a67'
+        first_name:
+          type: string
+        last_name:
+          type: string
+        email:
+          type: string
+          format: email
+        role:
+          type: string
+          enum:
+          - student
+          - teacher
+          - admin
+        phone:
+          type: string
+          nullable: true
+        active:
+          type: boolean
+          description: false for a deactivated account, which cannot sign in
+        can_assign_teacher_role:
+          type: boolean
+          description: A teacher the administrator lets give the teacher role (RF-07)
+        created_at:
+          type: string
+          format: date-time
+          example: '2026-07-14T09:00:00.000Z'
+      example:
+        id: '01942f6e-7b1c-7d4e-9a3b-5c2d8e1f0a67'
+        first_name: Giulia
+        last_name: Bianchi
+        email: giulia.bianchi@example.com
+        role: student
+        phone:
+        active: true
+        can_assign_teacher_role: false
+        created_at: '2026-07-01T08:00:00.000Z'
+    ManagedUserEnvelope:
+      type: object
+      additionalProperties: false
+      required:
+      - user
+      properties:
+        user:
+          "$ref": "#/components/schemas/ManagedUser"
+    Pagination:
+      type: object
+      additionalProperties: false
+      required:
+      - page
+      - per_page
+      - total_pages
+      - total_count
+      properties:
+        page:
+          type: integer
+          example: 1
+        per_page:
+          type: integer
+          example: 50
+        total_pages:
+          type: integer
+          example: 3
+        total_count:
+          type: integer
+          example: 124
+    UserPage:
+      type: object
+      additionalProperties: false
+      required:
+      - users
+      - pagination
+      properties:
+        users:
+          type: array
+          items:
+            "$ref": "#/components/schemas/ManagedUser"
+        pagination:
+          "$ref": "#/components/schemas/Pagination"
+    CreateUserRequest:
+      type: object
+      required:
+      - first_name
+      - last_name
+      - email
+      properties:
+        first_name:
+          type: string
+          maxLength: 100
+        last_name:
+          type: string
+          maxLength: 100
+        email:
+          type: string
+          format: email
+        phone:
+          type: string
+          nullable: true
+        role:
+          type: string
+          enum:
+          - student
+          - teacher
+          - admin
+          default: student
+      example:
+        first_name: Marco
+        last_name: Neri
+        email: marco.neri@example.com
+        role: student
+    UpdateUserRequest:
+      type: object
+      properties:
+        first_name:
+          type: string
+        last_name:
+          type: string
+        email:
+          type: string
+          format: email
+        phone:
+          type: string
+          nullable: true
+        role:
+          type: string
+          enum:
+          - student
+          - teacher
+          - admin
+        active:
+          type: boolean
+          description: false deactivates the account and signs it out everywhere
+        can_assign_teacher_role:
+          type: boolean
+          description: Administrators only
+      example:
+        active: false
+    UserPermissions:
+      type: object
+      additionalProperties: false
+      required:
+      - history_access
+      - excursion_ids
+      - reading_ids
+      properties:
+        history_access:
+          type: boolean
+          description: The comparison with the previous years (RF-11)
+        excursion_ids:
+          type: array
+          items:
+            type: string
+            format: uuid
+            example: '01942f6e-7b1c-7d4e-9a3b-5c2d8e1f0a67'
+          description: Excursions whose readings the person may read, whatever their
+            group
+        reading_ids:
+          type: array
+          items:
+            type: string
+            format: uuid
+            example: '01942f6e-7b1c-7d4e-9a3b-5c2d8e1f0a67'
+          description: Single readings the person may read
+      example:
+        history_access: true
+        excursion_ids:
+        - '01942f6e-7b1c-7d4e-9a3b-5c2d8e1f0a67'
+        reading_ids: []
+    UserPermissionsEnvelope:
+      type: object
+      additionalProperties: false
+      required:
+      - permissions
+      properties:
+        permissions:
+          "$ref": "#/components/schemas/UserPermissions"
+    UserPermissionsRequest:
+      type: object
+      properties:
+        history_access:
+          type: boolean
+          default: false
+        excursion_ids:
+          type: array
+          items:
+            type: string
+            format: uuid
+            example: '01942f6e-7b1c-7d4e-9a3b-5c2d8e1f0a67'
+          default: []
+        reading_ids:
+          type: array
+          items:
+            type: string
+            format: uuid
+            example: '01942f6e-7b1c-7d4e-9a3b-5c2d8e1f0a67'
+          default: []
+      description: 'The complete set: what is not listed is revoked.'
+      example:
+        history_access: true
+        excursion_ids:
+        - '01942f6e-7b1c-7d4e-9a3b-5c2d8e1f0a67'
+        reading_ids: []
+    GroupPermissionsRequest:
+      type: object
+      properties:
+        history_access:
+          type: boolean
+          default: false
+        excursion_ids:
+          type: array
+          items:
+            type: string
+            format: uuid
+            example: '01942f6e-7b1c-7d4e-9a3b-5c2d8e1f0a67'
+          default: []
+        reading_ids:
+          type: array
+          items:
+            type: string
+            format: uuid
+            example: '01942f6e-7b1c-7d4e-9a3b-5c2d8e1f0a67'
+          default: []
+      description: What to add for every member. Nothing is revoked; at least one
+        permission is needed.
+      example:
+        history_access: true
+        excursion_ids: []
+        reading_ids: []
+    GroupPermissionsEnvelope:
+      type: object
+      additionalProperties: false
+      required:
+      - members
+      properties:
+        members:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required:
+            - user_id
+            - permissions
+            properties:
+              user_id:
+                type: string
+                format: uuid
+                example: '01942f6e-7b1c-7d4e-9a3b-5c2d8e1f0a67'
+              permissions:
+                "$ref": "#/components/schemas/UserPermissions"
+    Area:
+      type: object
+      additionalProperties: false
+      required:
+      - min_lat
+      - min_lng
+      - max_lat
+      - max_lng
+      properties:
+        min_lat:
+          type: number
+          example: 46.27
+        min_lng:
+          type: number
+          example: 11.7
+        max_lat:
+          type: number
+          example: 46.36
+        max_lng:
+          type: number
+          example: 11.85
+      description: Bounding box of the area, to prepare the offline map (RF-26)
+    Member:
+      type: object
+      additionalProperties: false
+      required:
+      - id
+      - first_name
+      - last_name
+      - role
+      properties:
+        id:
+          type: string
+          format: uuid
+          example: '01942f6e-7b1c-7d4e-9a3b-5c2d8e1f0a67'
+        first_name:
+          type: string
+        last_name:
+          type: string
+        role:
+          type: string
+          enum:
+          - student
+          - teacher
+          - admin
+    Group:
+      type: object
+      additionalProperties: false
+      required:
+      - id
+      - name
+      - ble_key
+      - members
+      properties:
+        id:
+          type: string
+          format: uuid
+          example: '01942f6e-7b1c-7d4e-9a3b-5c2d8e1f0a67'
+          description: Also the identifier the phones advertise over Bluetooth (RF-22)
+        name:
+          type: string
+          example: Gruppo 1
+        ble_key:
+          type: string
+          description: Shared key of the group for the Bluetooth exchange (base64,
+            32 bytes). null unless the caller may write in the group.
+          nullable: true
+        members:
+          type: array
+          items:
+            "$ref": "#/components/schemas/Member"
+          description: Empty unless the caller may write in the group
+    GroupEnvelope:
+      type: object
+      additionalProperties: false
+      required:
+      - group
+      properties:
+        group:
+          "$ref": "#/components/schemas/Group"
+    FormField:
+      type: object
+      additionalProperties: false
+      required:
+      - key
+      - label
+      - type
+      - unit
+      - required
+      - min
+      - max
+      - warn_min
+      - warn_max
+      - options
+      - position
+      properties:
+        key:
+          type: string
+          pattern: "^[a-z][a-z0-9_]{0,49}$"
+          example: ph
+          description: Name of the value inside `content.values`
+        label:
+          type: string
+          example: pH
+          description: Shown to the students
+        type:
+          type: string
+          enum:
+          - text
+          - multiline
+          - number
+          - integer
+          - choice
+          - boolean
+          - species_list
+          description: "`number` and `integer` accept limits; `choice` needs `options`;
+            `species_list` is a list of `{name, cover, species_id}` rows"
+        unit:
+          type: string
+          example: µS/cm
+          nullable: true
+        required:
+          type: boolean
+        min:
+          type: number
+          description: 'A lower value is impossible: the reading is refused'
+          nullable: true
+        max:
+          type: number
+          description: 'A higher value is impossible: the reading is refused'
+          nullable: true
+        warn_min:
+          type: number
+          description: 'A lower value is unusual: accepted and marked to verify'
+          nullable: true
+        warn_max:
+          type: number
+          description: 'A higher value is unusual: accepted and marked to verify'
+          nullable: true
+        options:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required:
+            - value
+            - label
+            properties:
+              value:
+                type: string
+              label:
+                type: string
+          description: The choices of a `choice` field
+          nullable: true
+        position:
+          type: integer
+          description: Order in the form, from 1
+    Configuration:
+      type: object
+      additionalProperties: false
+      required:
+      - id
+      - discipline
+      - revision
+      - created_at
+      - fields
+      properties:
+        id:
+          type: string
+          format: uuid
+          example: '01942f6e-7b1c-7d4e-9a3b-5c2d8e1f0a67'
+          description: Sent back as `configuration_id` by the versions written with
+            this revision
+        discipline:
+          type: string
+          example: hydrochemistry
+          description: geology, botany, hydrochemistry or another lowercase name
+        revision:
+          type: integer
+          example: 2
+          description: The highest revision of a discipline is the current form
+        created_at:
+          type: string
+          format: date-time
+          example: '2026-07-14T09:00:00.000Z'
+        fields:
+          type: array
+          items:
+            "$ref": "#/components/schemas/FormField"
+    ConfigurationEnvelope:
+      type: object
+      additionalProperties: false
+      required:
+      - configuration
+      properties:
+        configuration:
+          "$ref": "#/components/schemas/Configuration"
+    ConfigurationTemplates:
+      type: object
+      additionalProperties: false
+      required:
+      - templates
+      properties:
+        templates:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required:
+            - discipline
+            - fields
+            properties:
+              discipline:
+                type: string
+              fields:
+                type: array
+                items:
+                  "$ref": "#/components/schemas/FormField"
+    ConfigurationRequest:
+      type: object
+      required:
+      - fields
+      properties:
+        fields:
+          type: array
+          maxItems: 100
+          items:
+            type: object
+            required:
+            - key
+            - label
+            - type
+            properties:
+              key:
+                type: string
+                pattern: "^[a-z][a-z0-9_]{0,49}$"
+                example: ph
+                description: Name of the value inside `content.values`
+              label:
+                type: string
+                example: pH
+                description: Shown to the students
+              type:
+                type: string
+                enum:
+                - text
+                - multiline
+                - number
+                - integer
+                - choice
+                - boolean
+                - species_list
+                description: "`number` and `integer` accept limits; `choice` needs
+                  `options`; `species_list` is a list of `{name, cover, species_id}`
+                  rows"
+              unit:
+                type: string
+                example: µS/cm
+                nullable: true
+              required:
+                type: boolean
+              min:
+                type: number
+                description: 'A lower value is impossible: the reading is refused'
+                nullable: true
+              max:
+                type: number
+                description: 'A higher value is impossible: the reading is refused'
+                nullable: true
+              warn_min:
+                type: number
+                description: 'A lower value is unusual: accepted and marked to verify'
+                nullable: true
+              warn_max:
+                type: number
+                description: 'A higher value is unusual: accepted and marked to verify'
+                nullable: true
+              options:
+                type: array
+                items:
+                  type: object
+                  additionalProperties: false
+                  required:
+                  - value
+                  - label
+                  properties:
+                    value:
+                      type: string
+                    label:
+                      type: string
+                description: The choices of a `choice` field
+                nullable: true
+              position:
+                type: integer
+                description: Defaults to the order of the list
+      example:
+        fields:
+        - key: water_course
+          label: Corso d'acqua
+          type: text
+          required: true
+        - key: ph
+          label: pH
+          type: number
+          required: true
+          min: 0
+          max: 14
+          warn_min: 5
+          warn_max: 9
+    Excursion:
+      type: object
+      additionalProperties: false
+      required:
+      - id
+      - name
+      - description
+      - starts_on
+      - ends_on
+      - area_name
+      - area
+      - public
+      - presentation
+      - my_group_id
+      - groups
+      - configurations
+      - expected_species_ids
+      - created_at
+      - updated_at
+      properties:
+        id:
+          type: string
+          format: uuid
+          example: '01942f6e-7b1c-7d4e-9a3b-5c2d8e1f0a67'
+        name:
+          type: string
+          example: Uscita sul campo 2026
+        description:
+          type: string
+          nullable: true
+        starts_on:
+          type: string
+          format: date
+        ends_on:
+          type: string
+          format: date
+        area_name:
+          type: string
+          nullable: true
+        area:
+          type: object
+          additionalProperties: false
+          required:
+          - min_lat
+          - min_lng
+          - max_lat
+          - max_lng
+          properties:
+            min_lat:
+              type: number
+              example: 46.27
+            min_lng:
+              type: number
+              example: 11.7
+            max_lat:
+              type: number
+              example: 46.36
+            max_lng:
+              type: number
+              example: 11.85
+          description: Bounding box of the area, to prepare the offline map (RF-26)
+          nullable: true
+        public:
+          type: boolean
+        presentation:
+          type: string
+          nullable: true
+        my_group_id:
+          type: string
+          format: uuid
+          example: '01942f6e-7b1c-7d4e-9a3b-5c2d8e1f0a67'
+          description: The group of the caller in this excursion, null for who has
+            none (teachers usually)
+          nullable: true
+        groups:
+          type: array
+          items:
+            "$ref": "#/components/schemas/Group"
+        configurations:
+          type: array
+          items:
+            "$ref": "#/components/schemas/Configuration"
+          description: Every revision of every form, so that old versions stay readable
+        expected_species_ids:
+          type: array
+          items:
+            type: string
+            format: uuid
+            example: '01942f6e-7b1c-7d4e-9a3b-5c2d8e1f0a67'
+          description: Species of the catalogue expected in the area (UC-02b)
+        created_at:
+          type: string
+          format: date-time
+          example: '2026-07-14T09:00:00.000Z'
+        updated_at:
+          type: string
+          format: date-time
+          example: '2026-07-14T09:00:00.000Z'
+    ExcursionEnvelope:
+      type: object
+      additionalProperties: false
+      required:
+      - excursion
+      properties:
+        excursion:
+          "$ref": "#/components/schemas/Excursion"
+    ExcursionList:
+      type: object
+      additionalProperties: false
+      required:
+      - excursions
+      properties:
+        excursions:
+          type: array
+          items:
+            "$ref": "#/components/schemas/Excursion"
+    ExcursionRequest:
+      type: object
+      required:
+      - name
+      - starts_on
+      - ends_on
+      properties:
+        name:
+          type: string
+          maxLength: 150
+        description:
+          type: string
+          nullable: true
+        starts_on:
+          type: string
+          format: date
+          example: '2026-07-13'
+        ends_on:
+          type: string
+          format: date
+          example: '2026-07-17'
+        area_name:
+          type: string
+          example: Paneveggio, Val di Fiemme
+          nullable: true
+        area:
+          type: object
+          additionalProperties: false
+          required:
+          - min_lat
+          - min_lng
+          - max_lat
+          - max_lng
+          properties:
+            min_lat:
+              type: number
+              example: 46.27
+            min_lng:
+              type: number
+              example: 11.7
+            max_lat:
+              type: number
+              example: 46.36
+            max_lng:
+              type: number
+              example: 11.85
+          description: Bounding box of the area, to prepare the offline map (RF-26)
+          nullable: true
+        public:
+          type: boolean
+          description: Listed in the public information (RF-01)
+        presentation:
+          type: string
+          description: Text for visitors, shown when the excursion is public
+          nullable: true
+      example:
+        name: Uscita sul campo 2027
+        starts_on: '2027-07-12'
+        ends_on: '2027-07-16'
+        area_name: Paneveggio
+        area:
+          min_lat: 46.27
+          min_lng: 11.7
+          max_lat: 46.36
+          max_lng: 11.85
+    ExcursionUpdateRequest:
+      type: object
+      properties:
+        name:
+          type: string
+          maxLength: 150
+        description:
+          type: string
+          nullable: true
+        starts_on:
+          type: string
+          format: date
+          example: '2026-07-13'
+        ends_on:
+          type: string
+          format: date
+          example: '2026-07-17'
+        area_name:
+          type: string
+          example: Paneveggio, Val di Fiemme
+          nullable: true
+        area:
+          type: object
+          additionalProperties: false
+          required:
+          - min_lat
+          - min_lng
+          - max_lat
+          - max_lng
+          properties:
+            min_lat:
+              type: number
+              example: 46.27
+            min_lng:
+              type: number
+              example: 11.7
+            max_lat:
+              type: number
+              example: 46.36
+            max_lng:
+              type: number
+              example: 11.85
+          description: Bounding box of the area, to prepare the offline map (RF-26)
+          nullable: true
+        public:
+          type: boolean
+          description: Listed in the public information (RF-01)
+        presentation:
+          type: string
+          description: Text for visitors, shown when the excursion is public
+          nullable: true
+      example:
+        public: true
+        presentation: Cinque giorni a Paneveggio.
+    DuplicateExcursionRequest:
+      type: object
+      properties:
+        name:
+          type: string
+          description: Defaults to the name of the original followed by "(copia)"
+        starts_on:
+          type: string
+          format: date
+        ends_on:
+          type: string
+          format: date
+        copy_members:
+          type: boolean
+          default: false
+          description: Also copy who is in each group
+      example:
+        name: Uscita sul campo 2027
+        starts_on: '2027-07-12'
+        ends_on: '2027-07-16'
+    GroupRequest:
+      type: object
+      properties:
+        name:
+          type: string
+          maxLength: 100
+        member_ids:
+          type: array
+          items:
+            type: string
+            format: uuid
+            example: '01942f6e-7b1c-7d4e-9a3b-5c2d8e1f0a67'
+          description: The complete list of members. Who is in another group of the
+            excursion is moved.
+      example:
+        name: Gruppo 3
+        member_ids:
+        - '01942f6e-7b1c-7d4e-9a3b-5c2d8e1f0a67'
+    ExpectedSpeciesRequest:
+      type: object
+      required:
+      - species_ids
+      properties:
+        species_ids:
+          type: array
+          items:
+            type: string
+            format: uuid
+            example: '01942f6e-7b1c-7d4e-9a3b-5c2d8e1f0a67'
+      example:
+        species_ids:
+        - '01942f6e-7b1c-7d4e-9a3b-5c2d8e1f0a67'
+    ExpectedSpecies:
+      type: object
+      additionalProperties: false
+      required:
+      - expected_species_ids
+      properties:
+        expected_species_ids:
+          type: array
+          items:
+            type: string
+            format: uuid
+            example: '01942f6e-7b1c-7d4e-9a3b-5c2d8e1f0a67'
+    ExcursionFile:
+      type: object
+      required:
+      - schema
+      - excursion
+      description: A whole excursion in one document (RF-15). People appear by identifier
+        only; attached files are not included.
+      properties:
+        schema:
+          type: string
+          enum:
+          - prokirzin.excursion/1
+        exported_at:
+          type: string
+          format: date-time
+          example: '2026-07-14T09:00:00.000Z'
+        excursion:
+          type: object
+          properties:
+            name:
+              type: string
+              maxLength: 150
+            description:
+              type: string
+              nullable: true
+            starts_on:
+              type: string
+              format: date
+              example: '2026-07-13'
+            ends_on:
+              type: string
+              format: date
+              example: '2026-07-17'
+            area_name:
+              type: string
+              example: Paneveggio, Val di Fiemme
+              nullable: true
+            area:
+              type: object
+              additionalProperties: false
+              required:
+              - min_lat
+              - min_lng
+              - max_lat
+              - max_lng
+              properties:
+                min_lat:
+                  type: number
+                  example: 46.27
+                min_lng:
+                  type: number
+                  example: 11.7
+                max_lat:
+                  type: number
+                  example: 46.36
+                max_lng:
+                  type: number
+                  example: 11.85
+              description: Bounding box of the area, to prepare the offline map (RF-26)
+              nullable: true
+            public:
+              type: boolean
+              description: Listed in the public information (RF-01)
+            presentation:
+              type: string
+              description: Text for visitors, shown when the excursion is public
+              nullable: true
+            id:
+              type: string
+              format: uuid
+              example: '01942f6e-7b1c-7d4e-9a3b-5c2d8e1f0a67'
+        expected_species:
+          type: array
+          items:
+            type: string
+            example: Picea abies
+          description: Scientific names
+        configurations:
+          type: array
+          items:
+            "$ref": "#/components/schemas/Configuration"
+        groups:
+          type: array
+          items:
+            type: object
+            properties:
+              id:
+                type: string
+                format: uuid
+                example: '01942f6e-7b1c-7d4e-9a3b-5c2d8e1f0a67'
+              name:
+                type: string
+              member_ids:
+                type: array
+                items:
+                  type: string
+                  format: uuid
+                  example: '01942f6e-7b1c-7d4e-9a3b-5c2d8e1f0a67'
+        sampling_points:
+          type: array
+          items:
+            "$ref": "#/components/schemas/SamplingPoint"
+        readings:
+          type: array
+          items:
+            type: object
+            properties:
+              id:
+                type: string
+                format: uuid
+                example: '01942f6e-7b1c-7d4e-9a3b-5c2d8e1f0a67'
+              group_id:
+                type: string
+                format: uuid
+                example: '01942f6e-7b1c-7d4e-9a3b-5c2d8e1f0a67'
+              discipline:
+                type: string
+              author_id:
+                type: string
+                format: uuid
+                example: '01942f6e-7b1c-7d4e-9a3b-5c2d8e1f0a67'
+                nullable: true
+              created_at:
+                type: string
+                format: date-time
+                example: '2026-07-14T09:00:00.000Z'
+              versions:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    id:
+                      type: string
+                      format: uuid
+                      example: '01942f6e-7b1c-7d4e-9a3b-5c2d8e1f0a67'
+                    parent_ids:
+                      type: array
+                      items:
+                        type: string
+                        format: uuid
+                        example: '01942f6e-7b1c-7d4e-9a3b-5c2d8e1f0a67'
+                    configuration_id:
+                      type: string
+                      format: uuid
+                      example: '01942f6e-7b1c-7d4e-9a3b-5c2d8e1f0a67'
+                    author_id:
+                      type: string
+                      format: uuid
+                      example: '01942f6e-7b1c-7d4e-9a3b-5c2d8e1f0a67'
+                      nullable: true
+                    device_id:
+                      type: string
+                    edited_at:
+                      type: string
+                      format: date-time
+                      example: '2026-07-14T09:00:00.000Z'
+                    vector_clock:
+                      "$ref": "#/components/schemas/VectorClock"
+                    content:
+                      "$ref": "#/components/schemas/Content"
+    ImportResult:
+      type: object
+      additionalProperties: false
+      required:
+      - excursion
+      - imported
+      properties:
+        excursion:
+          "$ref": "#/components/schemas/Excursion"
+        imported:
+          type: object
+          additionalProperties: false
+          required:
+          - readings
+          - versions
+          - skipped_readings
+          - groups
+          - configurations
+          properties:
+            readings:
+              type: integer
+            versions:
+              type: integer
+            skipped_readings:
+              type: integer
+              description: Readings already on this server, left untouched
+            groups:
+              type: integer
+            configurations:
+              type: integer
+    VectorClock:
+      type: object
+      additionalProperties:
+        type: integer
+        minimum: 1
+      example:
+        3f0c9a52-installation: 2
+        9b1d77e0-installation: 1
+      description: Device identifier => number of edits made on that device that this
+        version has seen (RF-20)
+    Content:
+      type: object
+      required:
+      - recorded_at
+      description: What people edit in a reading. Checked against the form revision
+        named by `configuration_id`.
+      properties:
+        position:
+          type: object
+          required:
+          - lat
+          - lng
+          properties:
+            lat:
+              type: number
+              example: 46.3105
+            lng:
+              type: number
+              example: 11.7482
+            altitude:
+              type: number
+              example: 1548
+              nullable: true
+            accuracy:
+              type: number
+              example: 4.5
+              description: Metres
+              nullable: true
+            source:
+              type: string
+              enum:
+              - gps
+              - manual
+              - map
+              nullable: true
+          nullable: true
+        recorded_at:
+          type: string
+          format: date-time
+          example: '2026-07-14T09:00:00.000Z'
+          description: When the measurement was taken
+        note:
+          type: string
+          maxLength: 5000
+          nullable: true
+        values:
+          type: object
+          additionalProperties: true
+          description: 'Field key => value. A number can also be `{"lt": n}` or `{"gt":
+            n}` for a result under or over the detection limit of the instrument.'
+          example:
+            water_course: Rio Vallazza
+            ph: 7.4
+            temperature: 9.5
+            nitrites:
+              lt: 0.008
+        to_verify:
+          type: array
+          items:
+            type: string
+          example:
+          - temperature
+          description: Fields with an unusual value. The server adds those it finds
+            itself, except the verified ones.
+        not_measured:
+          type: array
+          items:
+            type: string
+          example:
+          - ph
+          description: 'Fields that could not be measured ("non misurato", RF-14):
+            they have no value and a required one counts as filled in. Left out when
+            empty.'
+        verified:
+          type: array
+          items:
+            type: string
+          example:
+          - temperature
+          description: 'Fields whose unusual value a teacher checked ("Segna come
+            verificato", UC-03): they leave `to_verify`. Kept from a version written
+            by somebody else only while the value stays the same as in the versions
+            it follows. Left out when empty.'
+        sampling_point:
+          type: object
+          required:
+          - id
+          - name
+          properties:
+            id:
+              type: string
+              format: uuid
+              example: '01942f6e-7b1c-7d4e-9a3b-5c2d8e1f0a67'
+            name:
+              type: string
+              example: Ponte vecchio
+          description: The place of repeated measurements (UC-02c). Registered by
+            the first version naming it.
+          nullable: true
+        attachments:
+          type: array
+          maxItems: 50
+          description: Descriptions of the files of this version. The files travel
+            apart, see POST /api/v1/attachments.
+          items:
+            type: object
+            required:
+            - id
+            - kind
+            properties:
+              id:
+                type: string
+                format: uuid
+                example: '01942f6e-7b1c-7d4e-9a3b-5c2d8e1f0a67'
+              kind:
+                type: string
+                enum:
+                - photo
+                - audio
+                - video
+              file_name:
+                type: string
+                nullable: true
+              content_type:
+                type: string
+                nullable: true
+              byte_size:
+                type: integer
+                nullable: true
+              annotation:
+                type: object
+                additionalProperties: true
+                description: 'What the person drew over a photo. Stored and returned
+                  as it is: the app decides its shape. It counts in the size of the
+                  content.'
+                nullable: true
+    Version:
+      type: object
+      additionalProperties: false
+      required:
+      - id
+      - reading_id
+      - excursion_id
+      - group_id
+      - discipline
+      - reading_author_id
+      - reading_created_at
+      - parent_ids
+      - configuration_id
+      - author_id
+      - device_id
+      - edited_at
+      - vector_clock
+      - content
+      - reading_author_name
+      - author_name
+      - received_at
+      properties:
+        id:
+          type: string
+          format: uuid
+          example: '01942f6e-7b1c-7d4e-9a3b-5c2d8e1f0a67'
+          description: Generated on the phone (UUIDv7). The same version is stored
+            once, however it arrives.
+        reading_id:
+          type: string
+          format: uuid
+          example: '01942f6e-7b1c-7d4e-9a3b-5c2d8e1f0a67'
+          description: Generated on the phone when the reading is created
+        excursion_id:
+          type: string
+          format: uuid
+          example: '01942f6e-7b1c-7d4e-9a3b-5c2d8e1f0a67'
+        group_id:
+          type: string
+          format: uuid
+          example: '01942f6e-7b1c-7d4e-9a3b-5c2d8e1f0a67'
+          description: The group the reading belongs to
+        discipline:
+          type: string
+          example: hydrochemistry
+        reading_author_id:
+          type: string
+          format: uuid
+          example: '01942f6e-7b1c-7d4e-9a3b-5c2d8e1f0a67'
+          description: Who created the reading. null when the account was deleted.
+          nullable: true
+        reading_created_at:
+          type: string
+          format: date-time
+          example: '2026-07-14T09:00:00.000Z'
+        parent_ids:
+          type: array
+          items:
+            type: string
+            format: uuid
+            example: '01942f6e-7b1c-7d4e-9a3b-5c2d8e1f0a67'
+          description: 'The versions this one was written after: none for the first,
+            two or more for a merge'
+        configuration_id:
+          type: string
+          format: uuid
+          example: '01942f6e-7b1c-7d4e-9a3b-5c2d8e1f0a67'
+          description: The form revision the content follows
+        author_id:
+          type: string
+          format: uuid
+          example: '01942f6e-7b1c-7d4e-9a3b-5c2d8e1f0a67'
+          description: Who wrote this version. null when the account was deleted.
+          nullable: true
+        device_id:
+          type: string
+          example: 3f0c9a52-installation
+          description: The installation that wrote the version
+        edited_at:
+          type: string
+          format: date-time
+          example: '2026-07-14T09:00:00.000Z'
+          description: Clock of the phone when the version was saved
+        vector_clock:
+          "$ref": "#/components/schemas/VectorClock"
+        content:
+          "$ref": "#/components/schemas/Content"
+        reading_author_name:
+          type: string
+          example: Giulia Bianchi
+          description: '"Utente eliminato" when the account was deleted (RF-05)'
+        author_name:
+          type: string
+          example: Giulia Bianchi
+        received_at:
+          type: string
+          format: date-time
+          example: '2026-07-14T09:00:00.000Z'
+          description: When the server stored the version
+    Reading:
+      type: object
+      additionalProperties: false
+      required:
+      - id
+      - excursion_id
+      - group_id
+      - discipline
+      - author_id
+      - author_name
+      - created_at
+      - current_version_id
+      - conflict
+      - versions
+      properties:
+        id:
+          type: string
+          format: uuid
+          example: '01942f6e-7b1c-7d4e-9a3b-5c2d8e1f0a67'
+        excursion_id:
+          type: string
+          format: uuid
+          example: '01942f6e-7b1c-7d4e-9a3b-5c2d8e1f0a67'
+        group_id:
+          type: string
+          format: uuid
+          example: '01942f6e-7b1c-7d4e-9a3b-5c2d8e1f0a67'
+        discipline:
+          type: string
+        author_id:
+          type: string
+          format: uuid
+          example: '01942f6e-7b1c-7d4e-9a3b-5c2d8e1f0a67'
+          nullable: true
+        author_name:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+          example: '2026-07-14T09:00:00.000Z'
+          description: When the reading was created on the phone
+        current_version_id:
+          type: string
+          format: uuid
+          example: '01942f6e-7b1c-7d4e-9a3b-5c2d8e1f0a67'
+          description: The version to show
+        conflict:
+          type: boolean
+          description: true while two or more versions do not follow each other (RF-24)
+        versions:
+          type: array
+          items:
+            "$ref": "#/components/schemas/Version"
+          description: The whole history, oldest first
+    ReadingEnvelope:
+      type: object
+      additionalProperties: false
+      required:
+      - reading
+      properties:
+        reading:
+          "$ref": "#/components/schemas/Reading"
+    SamplingPoint:
+      type: object
+      additionalProperties: false
+      required:
+      - id
+      - name
+      - water_course
+      - lat
+      - lng
+      properties:
+        id:
+          type: string
+          format: uuid
+          example: '01942f6e-7b1c-7d4e-9a3b-5c2d8e1f0a67'
+        name:
+          type: string
+          example: Rio Vallazza · punto 1
+        water_course:
+          type: string
+          example: Rio Vallazza
+          nullable: true
+        lat:
+          type: number
+          nullable: true
+        lng:
+          type: number
+          nullable: true
+    SamplingPointList:
+      type: object
+      additionalProperties: false
+      required:
+      - sampling_points
+      properties:
+        sampling_points:
+          type: array
+          items:
+            "$ref": "#/components/schemas/SamplingPoint"
+    SamplingPointEnvelope:
+      type: object
+      additionalProperties: false
+      required:
+      - sampling_point
+      properties:
+        sampling_point:
+          "$ref": "#/components/schemas/SamplingPoint"
+    SamplingPointRequest:
+      type: object
+      properties:
+        name:
+          type: string
+        water_course:
+          type: string
+          nullable: true
+        lat:
+          type: number
+          nullable: true
+        lng:
+          type: number
+          nullable: true
+      example:
+        name: Rio Vallazza · ponte
+        water_course: Rio Vallazza
+    PushRequest:
+      type: object
+      required:
+      - versions
+      properties:
+        versions:
+          type: array
+          maxItems: 200
+          items:
+            type: object
+            required:
+            - id
+            - reading_id
+            - author_id
+            - device_id
+            - edited_at
+            - vector_clock
+            - configuration_id
+            - content
+            properties:
+              id:
+                type: string
+                format: uuid
+                example: '01942f6e-7b1c-7d4e-9a3b-5c2d8e1f0a67'
+                description: Generated on the phone (UUIDv7). The same version is
+                  stored once, however it arrives.
+              reading_id:
+                type: string
+                format: uuid
+                example: '01942f6e-7b1c-7d4e-9a3b-5c2d8e1f0a67'
+                description: Generated on the phone when the reading is created
+              excursion_id:
+                type: string
+                format: uuid
+                example: '01942f6e-7b1c-7d4e-9a3b-5c2d8e1f0a67'
+              group_id:
+                type: string
+                format: uuid
+                example: '01942f6e-7b1c-7d4e-9a3b-5c2d8e1f0a67'
+                description: The group the reading belongs to
+              discipline:
+                type: string
+                example: hydrochemistry
+              reading_author_id:
+                type: string
+                format: uuid
+                example: '01942f6e-7b1c-7d4e-9a3b-5c2d8e1f0a67'
+                description: Who created the reading. null when the account was deleted.
+                nullable: true
+              reading_created_at:
+                type: string
+                format: date-time
+                example: '2026-07-14T09:00:00.000Z'
+              parent_ids:
+                type: array
+                items:
+                  type: string
+                  format: uuid
+                  example: '01942f6e-7b1c-7d4e-9a3b-5c2d8e1f0a67'
+                description: 'The versions this one was written after: none for the
+                  first, two or more for a merge'
+              configuration_id:
+                type: string
+                format: uuid
+                example: '01942f6e-7b1c-7d4e-9a3b-5c2d8e1f0a67'
+                description: The form revision the content follows
+              author_id:
+                type: string
+                format: uuid
+                example: '01942f6e-7b1c-7d4e-9a3b-5c2d8e1f0a67'
+                description: Who wrote this version. null when the account was deleted.
+                nullable: true
+              device_id:
+                type: string
+                example: 3f0c9a52-installation
+                description: The installation that wrote the version
+              edited_at:
+                type: string
+                format: date-time
+                example: '2026-07-14T09:00:00.000Z'
+                description: Clock of the phone when the version was saved
+              vector_clock:
+                "$ref": "#/components/schemas/VectorClock"
+              content:
+                "$ref": "#/components/schemas/Content"
+            description: "`excursion_id`, `group_id`, `discipline`, `reading_author_id`
+              and `reading_created_at` are required in the first version of a reading
+              and optional afterwards."
+    PushResult:
+      type: object
+      additionalProperties: false
+      required:
+      - id
+      - status
+      properties:
+        id:
+          type: string
+          format: uuid
+          example: '01942f6e-7b1c-7d4e-9a3b-5c2d8e1f0a67'
+          nullable: true
+        status:
+          type: string
+          enum:
+          - stored
+          - duplicate
+          - rejected
+          description: "`stored` and `duplicate` both mean the version is on the server:
+            remove it from the queue"
+        code:
+          type: string
+          enum:
+          - validation_failed
+          - not_in_group
+          - author_not_in_group
+          - reading_mismatch
+          - configuration_not_found
+          - group_not_found
+          - invalid_clock
+          - too_large
+          description: Only when rejected
+        message:
+          type: string
+          description: Only when rejected, in the request language
+        errors:
+          type: object
+          additionalProperties:
+            type: array
+            items:
+              type: string
+          description: 'Only for `validation_failed`: path of the value => messages'
+    PushResponse:
+      type: object
+      additionalProperties: false
+      required:
+      - results
+      properties:
+        results:
+          type: array
+          items:
+            "$ref": "#/components/schemas/PushResult"
+          description: One entry per version sent, in the same order
+    PullResponse:
+      type: object
+      additionalProperties: false
+      required:
+      - versions
+      - next_cursor
+      - has_more
+      - reset
+      properties:
+        versions:
+          type: array
+          items:
+            "$ref": "#/components/schemas/Version"
+        next_cursor:
+          type: string
+          example: 1532-9f2c4e7a1b3d5f60
+          description: Send it back as `cursor` next time. Opaque.
+        has_more:
+          type: boolean
+          description: 'true: call again at once with `next_cursor`'
+        reset:
+          type: boolean
+          description: 'true: what you may read has changed. This answer starts again
+            from the beginning: replace the downloaded readings with what arrives
+            until `has_more` is false.'
+    Species:
+      type: object
+      additionalProperties: false
+      required:
+      - id
+      - scientific_name
+      - common_name
+      - family
+      - description
+      - habitat
+      - images
+      - image_urls
+      - updated_at
+      properties:
+        id:
+          type: string
+          format: uuid
+          example: '01942f6e-7b1c-7d4e-9a3b-5c2d8e1f0a67'
+        scientific_name:
+          type: string
+          example: Picea abies
+        common_name:
+          type: string
+          example: Abete rosso
+          nullable: true
+        family:
+          type: string
+          example: Pinaceae
+          nullable: true
+        description:
+          type: string
+          nullable: true
+        habitat:
+          type: string
+          nullable: true
+        images:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required:
+            - id
+            - url
+            - content_type
+            - byte_size
+            - attribution
+            properties:
+              id:
+                type: string
+                format: uuid
+                example: '01942f6e-7b1c-7d4e-9a3b-5c2d8e1f0a67'
+              url:
+                type: string
+                format: uri
+              content_type:
+                type: string
+              byte_size:
+                type: integer
+              attribution:
+                type: object
+                additionalProperties: false
+                required:
+                - author
+                - license
+                - license_url
+                - source_url
+                properties:
+                  author:
+                    type: string
+                    example: Ivar Leidus
+                  license:
+                    type: string
+                    example: CC BY-SA 4.0
+                  license_url:
+                    type: string
+                    format: uri
+                    nullable: true
+                  source_url:
+                    type: string
+                    format: uri
+                description: Author and licence to show with the picture; null for
+                  the pictures uploaded by teachers
+                nullable: true
+        image_urls:
+          type: array
+          items:
+            type: string
+            format: uri
+          description: Download them with the access token, like any other call
+        updated_at:
+          type: string
+          format: date-time
+          example: '2026-07-14T09:00:00.000Z'
+    SpeciesEnvelope:
+      type: object
+      additionalProperties: false
+      required:
+      - species
+      properties:
+        species:
+          "$ref": "#/components/schemas/Species"
+    SpeciesList:
+      type: object
+      additionalProperties: false
+      required:
+      - species
+      properties:
+        species:
+          type: array
+          items:
+            "$ref": "#/components/schemas/Species"
+    SpeciesRequest:
+      type: object
+      required:
+      - scientific_name
+      properties:
+        scientific_name:
+          type: string
+          maxLength: 150
+        common_name:
+          type: string
+          nullable: true
+        family:
+          type: string
+          nullable: true
+        description:
+          type: string
+          nullable: true
+        habitat:
+          type: string
+          nullable: true
+      example:
+        scientific_name: Larix decidua
+        common_name: Larice
+        family: Pinaceae
+    SpeciesImportRequest:
+      type: object
+      required:
+      - species
+      properties:
+        species:
+          type: array
+          maxItems: 2000
+          items:
+            "$ref": "#/components/schemas/SpeciesRequest"
+    SpeciesImportResult:
+      type: object
+      additionalProperties: false
+      required:
+      - imported
+      properties:
+        imported:
+          type: integer
+          example: 36
+          description: Species added or updated
+    Attachment:
+      type: object
+      additionalProperties: false
+      required:
+      - id
+      - reading_id
+      - version_id
+      - kind
+      - file_name
+      - content_type
+      - byte_size
+      - created_at
+      properties:
+        id:
+          type: string
+          format: uuid
+          example: '01942f6e-7b1c-7d4e-9a3b-5c2d8e1f0a67'
+        reading_id:
+          type: string
+          format: uuid
+          example: '01942f6e-7b1c-7d4e-9a3b-5c2d8e1f0a67'
+        version_id:
+          type: string
+          format: uuid
+          example: '01942f6e-7b1c-7d4e-9a3b-5c2d8e1f0a67'
+        kind:
+          type: string
+          enum:
+          - photo
+          - audio
+          - video
+        file_name:
+          type: string
+          example: affioramento.jpg
+        content_type:
+          type: string
+          example: image/jpeg
+        byte_size:
+          type: integer
+          example: 2483112
+        created_at:
+          type: string
+          format: date-time
+          example: '2026-07-14T09:00:00.000Z'
+    AttachmentEnvelope:
+      type: object
+      additionalProperties: false
+      required:
+      - attachment
+      properties:
+        attachment:
+          "$ref": "#/components/schemas/Attachment"
+    HistoryOptions:
+      type: object
+      additionalProperties: false
+      required:
+      - water_courses
+      - sampling_points
+      - fields
+      properties:
+        water_courses:
+          type: array
+          items:
+            type: string
+          example:
+          - Rio Vallazza
+          - Torrente Travignolo
+        sampling_points:
+          type: array
+          items:
+            "$ref": "#/components/schemas/SamplingPoint"
+        fields:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required:
+            - discipline
+            - key
+            - label
+            - unit
+            properties:
+              discipline:
+                type: string
+              key:
+                type: string
+              label:
+                type: string
+              unit:
+                type: string
+                nullable: true
+    HistorySeries:
+      type: object
+      additionalProperties: false
+      required:
+      - discipline
+      - field
+      - label
+      - unit
+      - series
+      properties:
+        discipline:
+          type: string
+        field:
+          type: string
+        label:
+          type: string
+          example: Conducibilità
+          nullable: true
+        unit:
+          type: string
+          example: µS/cm
+          nullable: true
+        series:
+          type: array
+          description: One entry per year that has data, oldest first
+          items:
+            type: object
+            additionalProperties: false
+            required:
+            - year
+            - count
+            - min
+            - max
+            - mean
+            - values
+            properties:
+              year:
+                type: integer
+                example: 2025
+              count:
+                type: integer
+                description: Values used for the statistics
+              min:
+                type: number
+                nullable: true
+              max:
+                type: number
+                nullable: true
+              mean:
+                type: number
+                nullable: true
+              values:
+                type: array
+                items:
+                  type: object
+                  additionalProperties: false
+                  required:
+                  - reading_id
+                  - recorded_at
+                  - value
+                  - qualifier
+                  - to_verify
+                  properties:
+                    reading_id:
+                      type: string
+                      format: uuid
+                      example: '01942f6e-7b1c-7d4e-9a3b-5c2d8e1f0a67'
+                    recorded_at:
+                      type: string
+                      format: date-time
+                      example: '2026-07-14T09:00:00.000Z'
+                    value:
+                      type: number
+                      nullable: true
+                    qualifier:
+                      type: string
+                      enum:
+                      - lt
+                      - gt
+                      description: The value is a detection limit, left out of the
+                        statistics
+                      nullable: true
+                    to_verify:
+                      type: boolean
+    PublicInfo:
+      type: object
+      additionalProperties: false
+      required:
+      - app_name
+      - pages
+      - excursions
+      properties:
+        app_name:
+          type: string
+          example: ProKirZin
+        pages:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required:
+            - slug
+            - title
+            - body
+            properties:
+              slug:
+                type: string
+                enum:
+                - about
+                - guide
+              title:
+                type: string
+              body:
+                type: string
+        excursions:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required:
+            - id
+            - name
+            - starts_on
+            - ends_on
+            - area_name
+            - presentation
+            properties:
+              id:
+                type: string
+                format: uuid
+                example: '01942f6e-7b1c-7d4e-9a3b-5c2d8e1f0a67'
+              name:
+                type: string
+              starts_on:
+                type: string
+                format: date
+              ends_on:
+                type: string
+                format: date
+              area_name:
+                type: string
+                nullable: true
+              presentation:
+                type: string
+                nullable: true
+    Health:
+      type: object
+      additionalProperties: false
+      required:
+      - status
+      - checks
+      properties:
+        status:
+          type: string
+          enum:
+          - ok
+          - unavailable
+        checks:
+          type: object
+          additionalProperties: false
+          required:
+          - database
+          - migrations
+          - job_worker
+          - storage
+          properties:
+            database:
+              type: string
+              enum:
+              - ok
+              - failed
+              description: PostgreSQL answers
+            migrations:
+              type: string
+              enum:
+              - ok
+              - failed
+              description: No pending migration
+            job_worker:
+              type: string
+              enum:
+              - ok
+              - failed
+              description: A background job worker is alive
+            storage:
+              type: string
+              enum:
+              - ok
+              - failed
+              description: The folder for uploaded files is writable
+      example:
+        status: ok
+        checks:
+          database: ok
+          migrations: ok
+          job_worker: ok
+          storage: ok
+    Welcome:
+      type: object
+      additionalProperties: false
+      required:
+      - name
+      - message
+      - links
+      properties:
+        name:
+          type: string
+        message:
+          type: string
+        links:
+          type: object
+          additionalProperties: false
+          required:
+          - api
+          - public_info
+          - health
+          - documentation
+          properties:
+            api:
+              type: string
+              format: uri
+              description: Base address of the API
+            public_info:
+              type: string
+              format: uri
+              description: What a visitor without an account can read
+            health:
+              type: string
+              format: uri
+              description: Readiness probe
+            documentation:
+              type: string
+              format: uri
+              description: Documentation of the backend
+      example:
+        name: ProKirZin
+        message: Questo è il server di ProKirZin. Le API sono sotto /api/v1.
+        links:
+          api: https://api.prokirzin.online/api/v1
+          public_info: https://api.prokirzin.online/api/v1/public/info
+          health: https://api.prokirzin.online/health
+          documentation: https://prokirzin.online/#documentazione-api

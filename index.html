@@ -19,12 +19,13 @@ Prosdocimi, Zingarlini) per il corso di Ingegneria del Software, a.a. 2026/27.</
   <a href="#progetto">Il progetto</a> ·
   <a href="#installazione">Installazione</a> ·
   <a href="#api">API</a> ·
+  <a href="#documentazione-api">Documentazione API</a> ·
   <a href="#link">Link</a>
 </nav>
 
 <h2 id="progetto">Il progetto</h2>
-<p>Versione attuale: <strong>1.1.0</strong>, disponibile per Android, iPhone e come
-<a href="https://app.prokirzin.online">web app</a> nel browser.</p>
+<p>Versione attuale: <strong>1.2.1</strong>, disponibile per Android, iPhone e come
+<a href="https://app.prokirzin.online" target="_blank" rel="noopener">web app</a> nel browser.</p>
 
 <p>Durante un'uscita gli studenti lavorano in gruppo e registrano sul telefono le rilevazioni
 di geologia, botanica e idrochimica, spesso dove non c'è rete. I docenti preparano le uscite,
@@ -45,88 +46,94 @@ seguono i dati e li confrontano con quelli degli anni precedenti.</p>
   <li><strong>Verifiche</strong>: oltre 600 test automatici sull'app (copertura del 91%) e
     test RSpec sul backend, da cui è generata la specifica OpenAPI.</li>
   <li><strong>Web app</strong>: lo stesso codice dell'app gira nel browser su
-    <a href="https://app.prokirzin.online">app.prokirzin.online</a>, con i dati salvati nel browser.</li>
+    <a href="https://app.prokirzin.online" target="_blank" rel="noopener">app.prokirzin.online</a>, con i dati salvati nel browser.</li>
   <li><strong>Server pubblico</strong>: le API sono online su
-    <a href="https://api.prokirzin.online">api.prokirzin.online</a> e l'app 1.1.0 è già collegata.</li>
+    <a href="https://api.prokirzin.online" target="_blank" rel="noopener">api.prokirzin.online</a> e l'app 1.2.1 è già collegata.</li>
 </ul>
 <p>Non sono ancora state fatte le prove su telefoni reali: installazione dell'APK, scambio
 Bluetooth tra due dispositivi, precisione del GPS, bussola e clinometro, consumo di batteria.</p>
 
 <h2 id="installazione">Installazione</h2>
 
+<h3>Download della versione 1.2.1</h3>
+<p>Entrambi i file sono già collegati al server <code>https://api.prokirzin.online/api/v1</code>.</p>
+<ul>
+  <li><a href="releases/prokirzin-1.2.1.apk" target="_blank" rel="noopener" download>prokirzin-1.2.1.apk</a> (Android, 78 MB)</li>
+  <li><a href="releases/prokirzin-1.2.1-unsigned.ipa" target="_blank" rel="noopener" download>prokirzin-1.2.1-unsigned.ipa</a> (iPhone, 12 MB)</li>
+</ul>
+
 <h3>Android</h3>
-<p>La versione 1.1.0 è nella pagina
-<a href="https://github.com/kirpachov/is-flutter/releases/tag/v1.1.0">Releases</a> del
-repository dell'app ed è già collegata al server <code>https://api.prokirzin.online/api/v1</code>.
-Per installarla: scaricare sul telefono il file
-<a href="https://github.com/kirpachov/is-flutter/releases/download/v1.1.0/prokirzin-1.1.0.apk">prokirzin-1.1.0.apk</a>,
-aprirlo e consentire l'installazione da fonti sconosciute quando viene chiesto. Serve Android 10
-o successivo.</p>
-<p class="nota">Chi ha installato la 1.0.0 deve prima disinstallarla: la 1.1.0 è firmata con una
-chiave diversa e Android non la installa sopra la precedente. Le rilevazioni non ancora inviate
-al server vanno perse con la disinstallazione, quindi conviene sincronizzare prima.</p>
+<p>Scaricare l'APK sul telefono, aprirlo e consentire l'installazione da fonti sconosciute
+quando viene chiesto. Serve Android 10 o successivo.</p>
 
 <h3>iPhone</h3>
-<p>La stessa release contiene il file
-<a href="https://github.com/kirpachov/is-flutter/releases/download/v1.1.0/prokirzin-1.1.0-unsigned.ipa">prokirzin-1.1.0-unsigned.ipa</a>,
-collegato allo stesso server. Non è firmato: va firmato e installato con un Apple ID gratuito,
-anche da Linux, seguendo
-<a href="https://github.com/kirpachov/is-flutter/blob/main/docs/ios-install.md">docs/ios-install.md</a>
-a partire dall'installazione di iloader. Con un Apple ID gratuito l'app va reinstallata ogni 7 giorni.</p>
+<p>L'IPA non è firmato: va firmato e installato con un Apple ID gratuito, anche da un PC Linux,
+con <a href="https://iloader.app" target="_blank" rel="noopener">iloader</a>. Non servono un Mac né un account sviluppatore a
+pagamento.</p>
+<ol>
+  <li>Installare iloader sul PC, scaricandolo solo dal suo sito ufficiale. Su Ubuntu:
+    <code>sudo apt install ./iloader-linux-amd64.deb</code>.</li>
+  <li>Collegare l'iPhone al PC con il cavo, sbloccarlo, toccare <strong>Autorizza</strong> e
+    inserire il codice del telefono.</li>
+  <li>Sull'iPhone attivare <strong>Impostazioni → Privacy e sicurezza → Modalità sviluppatore</strong>
+    e confermare dopo il riavvio. Se la voce non c'è, compare dopo il primo tentativo del passo 5.</li>
+  <li>Aprire iloader e accedere con il proprio Apple ID (la password va solo ad Apple). Con
+    l'autenticazione a due fattori, inserire il codice mostrato dai propri dispositivi. Le
+    chiavi di sicurezza fisiche non sono supportate.</li>
+  <li>Scegliere l'iPhone, premere <strong>Import IPA</strong>, selezionare
+    <code>prokirzin-1.2.1-unsigned.ipa</code> e attendere "installed".</li>
+  <li>Sull'iPhone: <strong>Impostazioni → Generali → VPN e gestione dispositivi</strong>, toccare
+    il proprio Apple ID sotto "App sviluppatore" e poi <strong>Autorizza</strong>.</li>
+</ol>
+<p class="nota">Con un Apple ID gratuito la firma dura 7 giorni: dopo l'app non si apre più e va
+reinstallata ripetendo il passo 5, senza perdere i dati. Si possono avere al massimo 3 app
+installate in questo modo.</p>
 
 <h3>Browser</h3>
 <p>Senza installare nulla, l'app si apre su
-<a href="https://app.prokirzin.online">app.prokirzin.online</a> con lo stesso account. Nel
+<a href="https://app.prokirzin.online" target="_blank" rel="noopener">app.prokirzin.online</a> con lo stesso account. Nel
 browser non sono disponibili lo scambio Bluetooth, la bussola e il clinometro (i valori si
 inseriscono a mano), e la pagina non si apre senza rete. I dati restano in quel browser: cancellare
 i dati del sito o usare una finestra privata riparte dal server. Finora è stata provata solo
 con Chrome.</p>
 
-<h3>Sviluppo</h3>
-<p>App, guide per Linux, Windows o Docker:
-<a href="https://github.com/kirpachov/is-flutter#getting-started">is-flutter, Getting started</a>.</p>
-<pre>flutter pub get
-flutter run --dart-define=API_BASE_URL=https://api.prokirzin.online/api/v1</pre>
-
-<p>Backend, con Docker:
-<a href="https://github.com/kirpachov/is-rails-be#quick-start">is-rails-be, Quick start</a>.</p>
-<pre>docker compose up --build
-curl http://localhost:3000/health</pre>
-<p>La messa in produzione sul server è descritta in
-<a href="https://github.com/kirpachov/is-rails-be/blob/main/doc/deployment.md">doc/deployment.md</a>.</p>
-
 <h2 id="api">API</h2>
 <p>Indirizzo base: <code>https://api.prokirzin.online/api/v1</code></p>
 <ul>
-  <li><a href="https://api.prokirzin.online/">api.prokirzin.online</a>: risposta di benvenuto con i link principali</li>
-  <li><a href="https://api.prokirzin.online/health">/health</a>: stato del server</li>
-  <li><a href="https://api.prokirzin.online/api/v1/public/info">/api/v1/public/info</a>: informazioni pubbliche sull'app</li>
+  <li><a href="https://api.prokirzin.online/" target="_blank" rel="noopener">api.prokirzin.online</a>: risposta di benvenuto con i link principali</li>
+  <li><a href="https://api.prokirzin.online/health" target="_blank" rel="noopener">/health</a>: stato del server</li>
+  <li><a href="https://api.prokirzin.online/api/v1/public/info" target="_blank" rel="noopener">/api/v1/public/info</a>: informazioni pubbliche sull'app</li>
 </ul>
-<p>Documentazione:</p>
+<p>La documentazione completa è nella sezione
+<a href="#documentazione-api">Documentazione API</a>.</p>
+
+<h3>Servizio email</h3>
+<p>Il server di prova non invia email vere: quelle dell'app (registrazione, codici per
+reimpostare la password, avvisi) finiscono nella casella di prova Mailpit, consultabile su
+<a href="https://api.prokirzin.online/mail/" target="_blank" rel="noopener">api.prokirzin.online/mail</a>.</p>
+
+<h2 id="documentazione-api">Documentazione API</h2>
+<p>Copia della documentazione del backend, in inglese.</p>
 <ul>
-  <li><a href="https://github.com/kirpachov/is-rails-be/blob/main/doc/openapi.yaml">openapi.yaml</a>: specifica OpenAPI 3, generata dai test</li>
-  <li><a href="https://github.com/kirpachov/is-rails-be/blob/main/doc/api.md">api.md</a>: guida a tutti gli endpoint, sessioni, errori e limiti</li>
-  <li><a href="https://github.com/kirpachov/is-rails-be/blob/main/doc/sync.md">sync.md</a>: sincronizzazione, versioni, vector clock e conflitti</li>
-  <li><a href="https://github.com/kirpachov/is-rails-be/tree/main/doc/bruno">Collezione Bruno</a> per provare ogni endpoint</li>
+  <li><a href="api-docs/api.html" target="_blank" rel="noopener">Guide to the API</a>: come
+    funzionano le API, chi può chiamare ogni endpoint, sessioni e token, errori, limiti, glossario</li>
+  <li><a href="api-docs/sync.html" target="_blank" rel="noopener">Synchronisation of the readings</a>:
+    invio e download delle rilevazioni, versioni, vector clock e conflitti</li>
+  <li><a href="api-docs/openapi.yaml" target="_blank" rel="noopener">openapi.yaml</a>: specifica
+    OpenAPI 3 di ogni endpoint, con parametri, risposte ed esempi, generata dai test. Si apre con
+    qualsiasi visualizzatore OpenAPI, ad esempio importandola in Bruno o Postman.</li>
+  <li><a href="api-docs/prokirzin-bruno.zip" target="_blank" rel="noopener" download>prokirzin-bruno.zip</a>:
+    collezione <a href="https://www.usebruno.com" target="_blank" rel="noopener">Bruno</a> con una
+    richiesta e i test per ogni endpoint. Contiene l'ambiente <code>local</code> per un backend
+    in esecuzione su <code>localhost:3000</code>.</li>
 </ul>
 
 <h2 id="link">Link</h2>
 <ul>
-  <li><a href="https://prokirzin.online/">prokirzin.online</a>: questa pagina</li>
-  <li><a href="https://app.prokirzin.online/">app.prokirzin.online</a>: web app</li>
-  <li><a href="https://api.prokirzin.online/">api.prokirzin.online</a>: server delle API</li>
-  <li><a href="https://api.prokirzin.online/mail/">api.prokirzin.online/mail</a>: mailPIT server per visualizzare le email</li>
-  <li><a href="https://github.com/kirpachov/is-flutter">github.com/kirpachov/is-flutter</a>: codice dell'app (Flutter)</li>
-  <li><a href="https://github.com/kirpachov/is-flutter/releases">Releases dell'app</a>: APK per Android e IPA per iPhone di ogni versione</li>
-  <li><a href="https://github.com/kirpachov/is-rails-be">github.com/kirpachov/is-rails-be</a>: codice del backend (Ruby on Rails)</li>
-  <li><a href="https://github.com/kirpachov/prokirzin-html">github.com/kirpachov/prokirzin-html</a>: codice di questa pagina</li>
-  <li><a href="https://github.com/kirpachov/is-rails-be/blob/main/doc/openapi.yaml">openapi.yaml</a>: specifica delle API</li>
-  <li><a href="https://github.com/kirpachov/is-flutter/blob/main/docs/architecture.md">Architettura dell'app</a>
-    e <a href="https://github.com/kirpachov/is-rails-be/blob/main/doc/architecture.md">del backend</a></li>
-  <li><a href="https://github.com/kirpachov/is-flutter/blob/main/docs/requirements.md">Requisiti e test dell'app</a>
-    e <a href="https://github.com/kirpachov/is-rails-be/blob/main/doc/compliance.md">del backend</a>:
-    dove è soddisfatto ogni requisito dei documenti di progetto</li>
-  <li><a href="https://github.com/kirpachov/is-flutter/blob/main/docs/ios-install.md">Installazione su iPhone</a></li>
+  <li><a href="https://prokirzin.online/" target="_blank" rel="noopener">prokirzin.online</a>: questa pagina</li>
+  <li><a href="https://app.prokirzin.online/" target="_blank" rel="noopener">app.prokirzin.online</a>: web app</li>
+  <li><a href="https://api.prokirzin.online/" target="_blank" rel="noopener">api.prokirzin.online</a>: server delle API</li>
+  <li><a href="https://api.prokirzin.online/mail/" target="_blank" rel="noopener">api.prokirzin.online/mail</a>: Mailpit, la casella che raccoglie le email inviate dal server</li>
 </ul>
 
 </main>

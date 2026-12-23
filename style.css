@@ -39,3 +39,15 @@ h1 img {
   vertical-align: middle;
   border-radius: 10px;
 }
+
+table {
+  border-collapse: collapse;
+  margin: 1rem 0;
+}
+
+th, td {
+  border: 1px solid #ddd;
+  padding: 0.3rem 0.5rem;
+  text-align: left;
+  vertical-align: top;
+}
