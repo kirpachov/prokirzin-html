@@ -34,3 +34,8 @@ pre {
   border-left: 3px solid #c90;
   padding-left: 0.75rem;
 }
+
+h1 img {
+  vertical-align: middle;
+  border-radius: 10px;
+}

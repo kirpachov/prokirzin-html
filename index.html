@@ -4,12 +4,13 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>ProKirZin</title>
+  <link rel="icon" type="image/png" href="logo.png">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
 <main>
 
-<h1>ProKirZin</h1>
+<h1><img src="logo.png" alt="" width="48" height="48"> ProKirZin</h1>
 <p>App per la raccolta dei dati durante le uscite sul campo del corso di laurea in Scienze
 Ambientali dell'Università Ca' Foscari Venezia. Progetto del gruppo ProKirZin (Kirpachov,
 Prosdocimi, Zingarlini) per il corso di Ingegneria del Software, a.a. 2026/27.</p>
@@ -18,10 +19,13 @@ Prosdocimi, Zingarlini) per il corso di Ingegneria del Software, a.a. 2026/27.</
   <a href="#progetto">Il progetto</a> ·
   <a href="#installazione">Installazione</a> ·
   <a href="#api">API</a> ·
-  <a href="#codice">Codice sorgente</a>
+  <a href="#link">Link</a>
 </nav>
 
 <h2 id="progetto">Il progetto</h2>
+<p>Versione attuale: <strong>1.1.0</strong>, disponibile per Android, iPhone e come
+<a href="https://app.prokirzin.online">web app</a> nel browser.</p>
+
 <p>Durante un'uscita gli studenti lavorano in gruppo e registrano sul telefono le rilevazioni
 di geologia, botanica e idrochimica, spesso dove non c'è rete. I docenti preparano le uscite,
 seguono i dati e li confrontano con quelli degli anni precedenti.</p>
@@ -40,6 +44,10 @@ seguono i dati e li confrontano con quelli degli anni precedenti.</p>
     conflitti, che l'app risolve campo per campo chiedendo all'utente solo quando serve.</li>
   <li><strong>Verifiche</strong>: oltre 600 test automatici sull'app (copertura del 91%) e
     test RSpec sul backend, da cui è generata la specifica OpenAPI.</li>
+  <li><strong>Web app</strong>: lo stesso codice dell'app gira nel browser su
+    <a href="https://app.prokirzin.online">app.prokirzin.online</a>, con i dati salvati nel browser.</li>
+  <li><strong>Server pubblico</strong>: le API sono online su
+    <a href="https://api.prokirzin.online">api.prokirzin.online</a> e l'app 1.1.0 è già collegata.</li>
 </ul>
 <p>Non sono ancora state fatte le prove su telefoni reali: installazione dell'APK, scambio
 Bluetooth tra due dispositivi, precisione del GPS, bussola e clinometro, consumo di batteria.</p>
@@ -47,20 +55,32 @@ Bluetooth tra due dispositivi, precisione del GPS, bussola e clinometro, consumo
 <h2 id="installazione">Installazione</h2>
 
 <h3>Android</h3>
-<p>La versione 1.0.0 è disponibile nella pagina
-<a href="https://github.com/kirpachov/is-flutter/releases/tag/v1.0.0">Releases</a> del
+<p>La versione 1.1.0 è nella pagina
+<a href="https://github.com/kirpachov/is-flutter/releases/tag/v1.1.0">Releases</a> del
 repository dell'app ed è già collegata al server <code>https://api.prokirzin.online/api/v1</code>.
 Per installarla: scaricare sul telefono il file
-<a href="https://github.com/kirpachov/is-flutter/releases/download/v1.0.0/prokirzin-1.0.0.apk">prokirzin-1.0.0.apk</a>,
-aprirlo e consentire l'installazione da fonti sconosciute quando viene chiesto.</p>
+<a href="https://github.com/kirpachov/is-flutter/releases/download/v1.1.0/prokirzin-1.1.0.apk">prokirzin-1.1.0.apk</a>,
+aprirlo e consentire l'installazione da fonti sconosciute quando viene chiesto. Serve Android 10
+o successivo.</p>
+<p class="nota">Chi ha installato la 1.0.0 deve prima disinstallarla: la 1.1.0 è firmata con una
+chiave diversa e Android non la installa sopra la precedente. Le rilevazioni non ancora inviate
+al server vanno perse con la disinstallazione, quindi conviene sincronizzare prima.</p>
 
 <h3>iPhone</h3>
 <p>La stessa release contiene il file
-<a href="https://github.com/kirpachov/is-flutter/releases/download/v1.0.0/prokirzin-1.0.0-unsigned.ipa">prokirzin-1.0.0-unsigned.ipa</a>,
+<a href="https://github.com/kirpachov/is-flutter/releases/download/v1.1.0/prokirzin-1.1.0-unsigned.ipa">prokirzin-1.1.0-unsigned.ipa</a>,
 collegato allo stesso server. Non è firmato: va firmato e installato con un Apple ID gratuito,
 anche da Linux, seguendo
 <a href="https://github.com/kirpachov/is-flutter/blob/main/docs/ios-install.md">docs/ios-install.md</a>
 a partire dall'installazione di iloader. Con un Apple ID gratuito l'app va reinstallata ogni 7 giorni.</p>
+
+<h3>Browser</h3>
+<p>Senza installare nulla, l'app si apre su
+<a href="https://app.prokirzin.online">app.prokirzin.online</a> con lo stesso account. Nel
+browser non sono disponibili lo scambio Bluetooth, la bussola e il clinometro (i valori si
+inseriscono a mano), e la pagina non si apre senza rete. I dati restano in quel browser: cancellare
+i dati del sito o usare una finestra privata riparte dal server. Finora è stata provata solo
+con Chrome.</p>
 
 <h3>Sviluppo</h3>
 <p>App, guide per Linux, Windows o Docker:
@@ -90,10 +110,23 @@ curl http://localhost:3000/health</pre>
   <li><a href="https://github.com/kirpachov/is-rails-be/tree/main/doc/bruno">Collezione Bruno</a> per provare ogni endpoint</li>
 </ul>
 
-<h2 id="codice">Codice sorgente</h2>
+<h2 id="link">Link</h2>
 <ul>
-  <li><a href="https://github.com/kirpachov/is-flutter">github.com/kirpachov/is-flutter</a>: app mobile (Flutter)</li>
-  <li><a href="https://github.com/kirpachov/is-rails-be">github.com/kirpachov/is-rails-be</a>: backend (Ruby on Rails)</li>
+  <li><a href="https://prokirzin.online/">prokirzin.online</a>: questa pagina</li>
+  <li><a href="https://app.prokirzin.online/">app.prokirzin.online</a>: web app</li>
+  <li><a href="https://api.prokirzin.online/">api.prokirzin.online</a>: server delle API</li>
+  <li><a href="https://api.prokirzin.online/mail/">api.prokirzin.online/mail</a>: mailPIT server per visualizzare le email</li>
+  <li><a href="https://github.com/kirpachov/is-flutter">github.com/kirpachov/is-flutter</a>: codice dell'app (Flutter)</li>
+  <li><a href="https://github.com/kirpachov/is-flutter/releases">Releases dell'app</a>: APK per Android e IPA per iPhone di ogni versione</li>
+  <li><a href="https://github.com/kirpachov/is-rails-be">github.com/kirpachov/is-rails-be</a>: codice del backend (Ruby on Rails)</li>
+  <li><a href="https://github.com/kirpachov/prokirzin-html">github.com/kirpachov/prokirzin-html</a>: codice di questa pagina</li>
+  <li><a href="https://github.com/kirpachov/is-rails-be/blob/main/doc/openapi.yaml">openapi.yaml</a>: specifica delle API</li>
+  <li><a href="https://github.com/kirpachov/is-flutter/blob/main/docs/architecture.md">Architettura dell'app</a>
+    e <a href="https://github.com/kirpachov/is-rails-be/blob/main/doc/architecture.md">del backend</a></li>
+  <li><a href="https://github.com/kirpachov/is-flutter/blob/main/docs/requirements.md">Requisiti e test dell'app</a>
+    e <a href="https://github.com/kirpachov/is-rails-be/blob/main/doc/compliance.md">del backend</a>:
+    dove è soddisfatto ogni requisito dei documenti di progetto</li>
+  <li><a href="https://github.com/kirpachov/is-flutter/blob/main/docs/ios-install.md">Installazione su iPhone</a></li>
 </ul>
 
 </main>
